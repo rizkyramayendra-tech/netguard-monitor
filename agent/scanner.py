@@ -517,6 +517,15 @@ def arp_scan(subnet: Optional[str] = None, timeout: int = 3) -> List[Dict]:
     return devices
 
 
+def local_identity() -> tuple:
+    """Identitas mesin lokal: (ip, mac).
+
+    Digunakan backend untuk menandai perangkat sendiri sebagai
+    "Perangkat Utama (Server)" sehingga tidak pernah dianggap asing.
+    """
+    return (_local_ip(), _get_local_mac())
+
+
 def _merge_local_host(devices: List[Dict], now: str) -> None:
     """Pastikan host lokal dan gateway ikut tercatat."""
     existing_ips = {d["ip"] for d in devices}

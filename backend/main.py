@@ -18,6 +18,7 @@ import io
 import json
 import logging
 import threading
+import time
 from collections import deque
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -32,8 +33,8 @@ from pydantic import BaseModel
 from agent import config
 from agent import diagnostics as diag
 from agent import ids as ids_module
+from agent import notifier
 from agent import scanner
-from agent import telegram_bot as tg
 from backend import database as db_mod
 from backend.database import Alert, Device, PingLog, SpeedTestResult
 
@@ -70,14 +71,24 @@ _prev_internet_status: str = "unknown"
 _ws_event_queue: "asyncio.Queue" = None  # diinisialisasi di lifespan
 
 # Referensi komponen agent
-_telegram: Optional[tg.TelegramBot] = None
+_notifier: Optional[notifier.Notifier] = None
 _ids_detector = None
 
 # ---------------------------------------------------------------------
-# Pengaturan Mode Waspada Penyusup (persisten via file JSON)
+# Pengaturan terpadu (persisten via file JSON):
+#   - Mode Waspata Penyusup
+#   - Notifikasi Telegram (token, chat_id, enabled)
 # ---------------------------------------------------------------------
 SETTINGS_PATH = config.ROOT_DIR / "netguard_settings.json"
-_intruder_mode: Dict[str, bool] = {"enabled": True}
+
+DEFAULT_SETTINGS: Dict = {
+    "intruder_enabled": True,
+    "telegram_enabled": False,
+    "telegram_token": "",
+    "telegram_chat_id": "",
+}
+
+_settings: Dict = dict(DEFAULT_SETTINGS)
 
 
 def _load_settings() -> None:
@@ -85,7 +96,10 @@ def _load_settings() -> None:
     try:
         if SETTINGS_PATH.exists():
             data = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
-            _intruder_mode.update(data)
+            # Kompatibilitas format lama: {"enabled": bool} -> intruder_enabled
+            if "enabled" in data and "intruder_enabled" not in data:
+                data["intruder_enabled"] = data.pop("enabled")
+            _settings.update({k: v for k, v in data.items() if k in DEFAULT_SETTINGS})
     except Exception as exc:
         logger.warning("Gagal memuat pengaturan: %s", exc)
 
@@ -94,7 +108,7 @@ def _save_settings() -> None:
     """Simpan pengaturan ke file JSON."""
     try:
         SETTINGS_PATH.write_text(
-            json.dumps(_intruder_mode, indent=2), encoding="utf-8"
+            json.dumps(_settings, indent=2), encoding="utf-8"
         )
     except Exception as exc:
         logger.warning("Gagal menyimpan pengaturan: %s", exc)
@@ -157,7 +171,12 @@ def _snapshot_state() -> Dict:
         "diagnostics": diagnostics,
         "speedtest": speedtest,
         "latency_history": history,
-        "intruder_mode": dict(_intruder_mode),
+        "intruder_mode": {"enabled": _settings.get("intruder_enabled", True)},
+        "settings": {
+            "telegram_enabled": _settings.get("telegram_enabled", False),
+            "telegram_token": _settings.get("telegram_token", ""),
+            "telegram_chat_id": _settings.get("telegram_chat_id", ""),
+        },
     }
 
 
@@ -188,37 +207,65 @@ def _known_macs_from_db() -> Dict[str, str]:
         return {}
 
 
+_local_identity_cache: Dict = {"ts": 0.0, "ip": "", "mac": ""}
+
+
+def _local_identity() -> tuple:
+    """Identitas mesin lokal (di-cache 60 detik)."""
+    now = time.time()
+    if now - _local_identity_cache["ts"] > 60:
+        try:
+            ip, mac = scanner.local_identity()
+            _local_identity_cache.update({"ts": now, "ip": ip, "mac": (mac or "").upper()})
+        except Exception:
+            pass
+    return _local_identity_cache["ip"], _local_identity_cache["mac"]
+
+
 def _save_devices(devices: List[Dict], known_macs: Dict[str, str]) -> List[Dict]:
-    """Simpan/update perangkat ke DB; kembalikan daftar yang baru."""
+    """Simpan/update perangkat ke DB; kembalikan daftar yang baru.
+
+    Perangkat milik mesin lokal otomatis ditandai
+    "Perangkat Utama (Server)" dan tidak pernah dianggap asing.
+    """
     new_devices: List[Dict] = []
+    local_ip, local_mac = _local_identity()
     try:
         with db_mod.db_session() as session:
             for dev in devices:
                 mac = dev["mac"].upper()
+                is_local = (
+                    (local_ip and dev["ip"] == local_ip)
+                    or (local_mac and local_mac != "00:00:00:00:00:00" and mac == local_mac)
+                )
                 existing = session.query(Device).filter(Device.mac == mac).first()
                 if existing:
                     existing.ip = dev["ip"]
                     existing.hostname = dev.get("hostname", "")
                     existing.vendor = dev.get("vendor", "")
-                    existing.status = "Perangkat Dikenal"
+                    existing.status = (
+                        "Perangkat Utama (Server)" if is_local else "Perangkat Dikenal"
+                    )
                     existing.last_seen = datetime.now(timezone.utc)
                 else:
+                    status = "Perangkat Utama (Server)" if is_local else "Perangkat Asing"
                     row = Device(
                         mac=mac,
                         ip=dev["ip"],
                         hostname=dev.get("hostname", ""),
                         vendor=dev.get("vendor", ""),
-                        status="Perangkat Asing",
+                        status=status,
                         first_seen=datetime.now(timezone.utc),
                         last_seen=datetime.now(timezone.utc),
                     )
                     session.add(row)
                     session.flush()
-                    entry = dict(dev)
-                    entry["is_new"] = True
-                    entry["status"] = "Perangkat Asing"
-                    entry["device_id"] = row.id
-                    new_devices.append(entry)
+                    if not is_local:
+                        entry = dict(dev)
+                        entry["is_new"] = True
+                        entry["status"] = "Perangkat Asing"
+                        entry["device_id"] = row.id
+                        new_devices.append(entry)
     except Exception as exc:
         logger.error("Gagal menyimpan devices: %s", exc)
     return new_devices
@@ -295,7 +342,7 @@ def _notify_new_devices(new_devices: List[Dict]) -> None:
     """
     if not new_devices:
         return
-    intruder = _intruder_mode.get("enabled", True)
+    intruder = _settings.get("intruder_enabled", True)
     for dev in new_devices:
         alert = {
             "kind": "device",
@@ -312,8 +359,8 @@ def _notify_new_devices(new_devices: List[Dict]) -> None:
         }
         alert["id"] = _save_alert(alert)
         _push_ws_event({"type": "alert", "alert": alert})
-        if _telegram and _telegram.enabled:
-            _telegram.alert_security(
+        if _notifier and _notifier.enabled:
+            _notifier.alert_security(
                 alert["title"], alert["description"], alert["severity"]
             )
 
@@ -427,13 +474,13 @@ async def diagnostics_loop() -> None:
 
             # Deteksi transisi status internet -> alert Telegram
             current_status = result.get("overall_status", "unknown")
-            if _telegram:
+            if _notifier and _notifier.enabled:
                 if current_status == "critical" and _prev_internet_status not in ("critical", "unknown"):
-                    _telegram.alert_internet_down(
+                    _notifier.alert_internet_down(
                         result.get("root_cause", ""), result.get("detail", "")
                     )
                 elif current_status == "ok" and _prev_internet_status == "critical":
-                    _telegram.alert_internet_restored()
+                    _notifier.alert_internet_restored()
             _prev_internet_status = current_status
 
             _push_ws_event(_snapshot_state())
@@ -455,8 +502,8 @@ def _on_ids_alert(alert: Dict) -> None:
 
     _push_ws_event({"type": "alert", "alert": enriched})
 
-    if _telegram and _telegram.enabled:
-        _telegram.alert_security(
+    if _notifier and _notifier.enabled:
+        _notifier.alert_security(
             alert.get("title", "Peringatan Keamanan"),
             alert.get("description", ""),
             alert.get("severity", "high"),
@@ -578,7 +625,7 @@ async def ws_event_loop() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Startup & shutdown orchestrator."""
-    global _telegram, _ids_detector
+    global _notifier, _ids_detector
 
     logger.info("=== NetGuard Monitor memulai ===")
     db_mod.init_db()
@@ -615,13 +662,19 @@ async def lifespan(app: FastAPI):
 
     await loop.run_in_executor(None, _start_ids)
 
-    # --- Telegram Bot ---
-    _telegram = tg.TelegramBot(
+    # --- Notifier (Telegram via agent/notifier.py) ---
+    _notifier = notifier.Notifier(
         on_status=_tg_status_text,
         on_devices=_tg_devices_text,
         on_speedtest=_tg_speedtest_text,
     )
-    await loop.run_in_executor(None, _telegram.start)
+    # Terapkan kredensial dari file .env (fallback) lalu file settings
+    _notifier.apply_settings(
+        token=config.TELEGRAM_BOT_TOKEN or _settings.get("telegram_token", ""),
+        chat_id=config.TELEGRAM_CHAT_ID or _settings.get("telegram_chat_id", ""),
+        enabled=_settings.get("telegram_enabled", False)
+        or bool(config.TELEGRAM_BOT_TOKEN and config.TELEGRAM_CHAT_ID),
+    )
 
     # --- Background tasks ---
     tasks = [
@@ -658,8 +711,8 @@ async def lifespan(app: FastAPI):
         t.cancel()
     if _ids_detector:
         _ids_detector.stop()
-    if _telegram:
-        _telegram.stop()
+    if _notifier:
+        _notifier.stop()
 
 
 # ---------------------------------------------------------------------
@@ -881,24 +934,73 @@ async def api_delete_device(device_id: int):
 
 
 # ---------------------------------------------------------------------
-# Mode Waspada Penyusup
+# Pengaturan (Mode Waspada + Telegram)
 # ---------------------------------------------------------------------
 class IntruderSetting(BaseModel):
     enabled: bool
 
 
-@app.get("/api/settings/intruder")
-async def api_get_intruder():
-    """Ambil status Mode Waspada Penyusup."""
-    return {"enabled": _intruder_mode.get("enabled", True)}
+class TelegramSetting(BaseModel):
+    token: str = ""
+    chat_id: str = ""
+    enabled: bool = False
+
+
+@app.get("/api/settings")
+async def api_get_settings():
+    """Ambil seluruh pengaturan (untuk modal pengaturan)."""
+    return {
+        "intruder_enabled": _settings.get("intruder_enabled", True),
+        "telegram_enabled": _settings.get("telegram_enabled", False),
+        "telegram_token": _settings.get("telegram_token", ""),
+        "telegram_chat_id": _settings.get("telegram_chat_id", ""),
+        "telegram_configured": bool(
+            _settings.get("telegram_token") and _settings.get("telegram_chat_id")
+        ),
+    }
 
 
 @app.post("/api/settings/intruder")
 async def api_set_intruder(payload: IntruderSetting):
     """Aktif/nonaktifkan Mode Waspada Penyusup."""
-    _intruder_mode["enabled"] = bool(payload.enabled)
+    _settings["intruder_enabled"] = bool(payload.enabled)
     _save_settings()
-    return {"ok": True, "enabled": _intruder_mode["enabled"]}
+    return {"ok": True, "enabled": _settings["intruder_enabled"]}
+
+
+@app.post("/api/settings/telegram")
+async def api_set_telegram(payload: TelegramSetting):
+    """Simpan pengaturan Telegram & terapkan langsung (restart bot)."""
+    loop = asyncio.get_event_loop()
+
+    def _apply():
+        _settings["telegram_token"] = payload.token.strip()
+        _settings["telegram_chat_id"] = payload.chat_id.strip()
+        _settings["telegram_enabled"] = bool(payload.enabled)
+        _save_settings()
+        if _notifier:
+            _notifier.apply_settings(
+                token=_settings["telegram_token"],
+                chat_id=_settings["telegram_chat_id"],
+                enabled=_settings["telegram_enabled"],
+            )
+
+    await loop.run_in_executor(None, _apply)
+    return {
+        "ok": True,
+        "enabled": _settings["telegram_enabled"],
+        "configured": bool(_settings["telegram_token"] and _settings["telegram_chat_id"]),
+    }
+
+
+@app.post("/api/settings/telegram/test")
+async def api_test_telegram():
+    """Kirim pesan uji ke Telegram untuk verifikasi real-time."""
+    loop = asyncio.get_event_loop()
+    if not _notifier:
+        return {"ok": False, "message": "Layanan notifikasi belum siap."}
+    ok, message = await loop.run_in_executor(None, _notifier.test_message)
+    return {"ok": ok, "message": message}
 
 
 # ---------------------------------------------------------------------
@@ -1002,8 +1104,8 @@ async def api_test_alert(payload: TestAlert):
     alert_id = _save_alert(alert)
     alert["id"] = alert_id
     _push_ws_event({"type": "alert", "alert": alert})
-    if _telegram and _telegram.enabled:
-        _telegram.alert_security(alert["title"], alert["description"], alert["severity"])
+    if _notifier and _notifier.enabled:
+        _notifier.alert_security(alert["title"], alert["description"], alert["severity"])
     return {"ok": True, "alert": alert}
 
 

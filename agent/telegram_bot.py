@@ -181,8 +181,13 @@ class TelegramBot:
                 )
                 data = resp.json()
                 if not data.get("ok"):
-                    logger.warning("getUpdates gagal: %s", data)
-                    time.sleep(5)
+                    # Token salah -> hindari spam log, retry lebih lambat
+                    if data.get("error_code") == 401:
+                        logger.warning("Token Telegram tidak valid (401). Retry dalam 60 detik.")
+                        time.sleep(60)
+                    else:
+                        logger.warning("getUpdates gagal: %s", data)
+                        time.sleep(5)
                     continue
 
                 for update in data.get("result", []):
