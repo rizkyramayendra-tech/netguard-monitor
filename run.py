@@ -59,6 +59,18 @@ def _check_dependencies() -> bool:
     return True
 
 
+def _lan_ip() -> str:
+    """Tebak alamat IP LAN mesin (untuk URL akses dari perangkat lain)."""
+    import socket
+
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect(("8.8.8.8", 80))
+            return sock.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+
+
 def main() -> None:
     _print_banner()
 
@@ -73,14 +85,16 @@ def main() -> None:
     host = os.getenv("BACKEND_HOST", "0.0.0.0")
     port = config.BACKEND_PORT
 
-    url = f"http://localhost:{port}"
-    print(f"[*] Dashboard akan tersedia di: {url}")
+    lan_ip = _lan_ip()
+    print(f"[*] Dashboard lokal : http://localhost:{port}")
+    if lan_ip != "127.0.0.1":
+        print(f"[*] Dashboard LAN   : http://{lan_ip}:{port}  <- buka dari HP/perangkat lain")
     print("[*] Tekan Ctrl+C untuk menghentikan.\n")
 
     # Buka browser otomatis (hanya jika diminta & bukan di server headless)
     if os.getenv("NETGUARD_NO_BROWSER") != "1":
         try:
-            webbrowser.open(url)
+            webbrowser.open(f"http://localhost:{port}")
         except Exception:
             pass
 

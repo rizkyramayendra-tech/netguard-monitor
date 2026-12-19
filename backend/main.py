@@ -25,6 +25,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 
 from agent import config
 from agent import diagnostics as diag
@@ -725,6 +726,110 @@ async def api_ping_history():
         return {
             "latency_history": {k: list(v) for k, v in _latency_history.items()}
         }
+
+
+# ---------------------------------------------------------------------
+# Manajemen Perangkat (alias, tandai dikenal, hapus)
+# ---------------------------------------------------------------------
+class DevicePatch(BaseModel):
+    """Payload update perangkat."""
+
+    alias: Optional[str] = None
+    mark_known: Optional[bool] = None
+
+
+@app.patch("/api/devices/{device_id}")
+async def api_update_device(device_id: int, patch: DevicePatch):
+    """Perbarui alias atau tandai perangkat sebagai dikenal."""
+    loop = asyncio.get_event_loop()
+
+    def _do_update():
+        with db_mod.db_session() as session:
+            dev = session.query(Device).filter(Device.id == device_id).first()
+            if not dev:
+                return None
+            if patch.alias is not None:
+                dev.alias = patch.alias.strip()[:255]
+            if patch.mark_known:
+                dev.status = "Perangkat Dikenal"
+            session.flush()
+            return dev.to_dict()
+
+    try:
+        updated = await loop.run_in_executor(None, _do_update)
+        if updated is None:
+            return {"ok": False, "error": "Perangkat tidak ditemukan"}
+
+        # Sinkronkan cache & broadcast ke dashboard
+        with _state_lock:
+            global _devices_cache
+            for i, d in enumerate(_devices_cache):
+                if d.get("id") == device_id or d.get("mac") == updated.get("mac"):
+                    _devices_cache[i] = {**d, **updated}
+                    break
+        _push_ws_event(_snapshot_state())
+        return {"ok": True, "device": updated}
+    except Exception as exc:
+        logger.error("Update device gagal: %s", exc)
+        return {"ok": False, "error": str(exc)}
+
+
+@app.delete("/api/devices/{device_id}")
+async def api_delete_device(device_id: int):
+    """Hapus perangkat dari database (mis. perangkat usang)."""
+    loop = asyncio.get_event_loop()
+
+    def _do_delete():
+        with db_mod.db_session() as session:
+            dev = session.query(Device).filter(Device.id == device_id).first()
+            if not dev:
+                return None
+            mac = dev.mac
+            session.delete(dev)
+            return mac
+
+    try:
+        mac = await loop.run_in_executor(None, _do_delete)
+        if mac is None:
+            return {"ok": False, "error": "Perangkat tidak ditemukan"}
+        with _state_lock:
+            global _devices_cache
+            _devices_cache = [d for d in _devices_cache if d.get("mac") != mac]
+        _push_ws_event(_snapshot_state())
+        return {"ok": True}
+    except Exception as exc:
+        logger.error("Hapus device gagal: %s", exc)
+        return {"ok": False, "error": str(exc)}
+
+
+# ---------------------------------------------------------------------
+# Simulasi peringatan (untuk menguji notifikasi WebSocket/Telegram)
+# ---------------------------------------------------------------------
+class TestAlert(BaseModel):
+    title: str = "Peringatan Uji Coba"
+    description: str = "Ini adalah peringatan simulasi untuk menguji sistem notifikasi NetGuard Monitor."
+    severity: str = "warning"
+
+
+@app.post("/api/test-alert")
+async def api_test_alert(payload: TestAlert):
+    """Kirim peringatan uji coba ke WebSocket & Telegram."""
+    alert = {
+        "kind": "test",
+        "severity": payload.severity if payload.severity in ("info", "warning", "high", "critical") else "warning",
+        "title": payload.title,
+        "description": payload.description,
+        "attacker_ip": "",
+        "attacker_mac": "",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "extra": {"simulasi": True},
+    }
+    alert_id = _save_alert(alert)
+    alert["id"] = alert_id
+    _push_ws_event({"type": "alert", "alert": alert})
+    if _telegram and _telegram.enabled:
+        _telegram.alert_security(alert["title"], alert["description"], alert["severity"])
+    return {"ok": True, "alert": alert}
 
 
 # ---------------------------------------------------------------------

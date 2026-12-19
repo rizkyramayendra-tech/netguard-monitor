@@ -199,46 +199,24 @@ def diagnose(results: Dict[str, PingResult]) -> Dict[str, str]:
 
 
 # ---------------------------------------------------------------------
-# Speedtest
+# Speedtest - Rantai fallback yang andal
 # ---------------------------------------------------------------------
-def run_speedtest(timeout: int = 120) -> Dict:
-    """Jalankan speedtest-cli dan kembalikan hasil download/upload.
+def _empty_result(error: str) -> Dict:
+    return {
+        "ok": False,
+        "download_mbps": None,
+        "upload_mbps": None,
+        "ping_ms": None,
+        "server": "",
+        "error": error,
+    }
 
-    Mengembalikan dict dengan kunci: ok, download_mbps, upload_mbps,
-    ping_ms, server, error. Semua pesan error dalam Bahasa Indonesia.
-    """
+
+def _try_speedtest_cli(timeout: int) -> Dict:
+    """Metode 1: speedtest-cli (jika terinstal)."""
     cli = shutil.which("speedtest-cli")
-
-    # Jika speedtest-cli tidak ada di PATH, coba modul python speedtest
     if not cli:
-        try:
-            import speedtest as _speedtest_module  # type: ignore
-
-            st = _speedtest_module.Speedtest()
-            st.get_best_server()
-            st.download()
-            st.upload()
-            return {
-                "ok": True,
-                "download_mbps": round(st.results.download / 1_000_000, 2),
-                "upload_mbps": round(st.results.upload / 1_000_000, 2),
-                "ping_ms": round(st.results.ping, 1),
-                "server": st.results.server.get("name", ""),
-                "error": "",
-            }
-        except Exception:
-            return {
-                "ok": False,
-                "download_mbps": None,
-                "upload_mbps": None,
-                "ping_ms": None,
-                "server": "",
-                "error": (
-                    "speedtest-cli belum terinstal. "
-                    "Jalankan: pip install speedtest-cli"
-                ),
-            }
-
+        return _empty_result("speedtest-cli tidak ditemukan")
     try:
         proc = subprocess.run(
             [cli, "--simple"],
@@ -247,20 +225,10 @@ def run_speedtest(timeout: int = 120) -> Dict:
             timeout=timeout,
         )
         output = proc.stdout + proc.stderr
-
         if proc.returncode != 0:
-            return {
-                "ok": False,
-                "download_mbps": None,
-                "upload_mbps": None,
-                "ping_ms": None,
-                "server": "",
-                "error": f"speedtest-cli gagal: {output.strip()[:300]}",
-            }
+            return _empty_result(f"speedtest-cli error: {output.strip()[:200]}")
 
         download = upload = ping = None
-        server = ""
-
         for line in output.splitlines():
             line = line.strip()
             m = re.search(r"Ping:\s*([\d.]+)\s*ms", line, re.IGNORECASE)
@@ -272,51 +240,153 @@ def run_speedtest(timeout: int = 120) -> Dict:
             m = re.search(r"Upload:\s*([\d.]+)\s*Mbit/s", line, re.IGNORECASE)
             if m:
                 upload = float(m.group(1))
-
-        # Format alternatif speedtest-cli versi lama
         if download is None:
             m = re.search(r"Download:\s*([\d.]+)\s*([KMG]?)bps", output, re.IGNORECASE)
             if m:
                 val = float(m.group(1))
-                unit = m.group(2).upper()
-                factor = {"K": 1e-3, "M": 1.0, "G": 1e3}.get(unit, 1e-6)
+                factor = {"K": 1e-3, "M": 1.0, "G": 1e3}.get(m.group(2).upper(), 1e-6)
                 download = val * factor
-
+        if download is None and upload is None:
+            return _empty_result("Output speedtest-cli tidak dikenali")
         return {
-            "ok": download is not None or upload is not None,
+            "ok": True,
             "download_mbps": download,
             "upload_mbps": upload,
             "ping_ms": ping,
-            "server": server,
-            "error": "" if (download or upload) else "Output speedtest tidak dikenali",
-        }
-    except FileNotFoundError:
-        return {
-            "ok": False,
-            "download_mbps": None,
-            "upload_mbps": None,
-            "ping_ms": None,
-            "server": "",
-            "error": "Perintah speedtest-cli tidak ditemukan.",
+            "server": "speedtest-cli",
+            "error": "",
         }
     except subprocess.TimeoutExpired:
+        return _empty_result("speedtest-cli timeout")
+    except Exception as exc:
+        return _empty_result(f"speedtest-cli error: {exc}")
+
+
+def _try_speedtest_module() -> Dict:
+    """Metode 2: modul Python 'speedtest' (jika terinstal)."""
+    try:
+        import speedtest as st_module  # type: ignore
+    except ImportError:
+        return _empty_result("modul speedtest tidak terinstal")
+    try:
+        st = st_module.Speedtest()
+        st.get_best_server()
+        st.download()
+        st.upload()
         return {
-            "ok": False,
-            "download_mbps": None,
-            "upload_mbps": None,
-            "ping_ms": None,
-            "server": "",
-            "error": "Speedtest melebihi batas waktu (timeout).",
+            "ok": True,
+            "download_mbps": round(st.results.download / 1_000_000, 2),
+            "upload_mbps": round(st.results.upload / 1_000_000, 2),
+            "ping_ms": round(st.results.ping, 1),
+            "server": st.results.server.get("name", "speedtest.net"),
+            "error": "",
         }
     except Exception as exc:
-        return {
-            "ok": False,
-            "download_mbps": None,
-            "upload_mbps": None,
-            "ping_ms": None,
-            "server": "",
-            "error": f"Speedtest error: {exc}",
-        }
+        return _empty_result(f"modul speedtest gagal: {exc}")
+
+
+def _cloudflare_ping(samples: int = 3) -> Optional[float]:
+    """Ukur latensi TCP ke 1.1.1.1:443 (ms)."""
+    import socket
+
+    times = []
+    for _ in range(samples):
+        try:
+            t0 = time.perf_counter()
+            sock = socket.create_connection(("1.1.1.1", 443), timeout=3)
+            times.append((time.perf_counter() - t0) * 1000)
+            sock.close()
+        except OSError:
+            continue
+    return round(statistics.mean(times), 1) if times else None
+
+
+def _cloudflare_speedtest() -> Dict:
+    """Metode 3 (fallback andal): ukur throughput via endpoint publik
+    Cloudflare speed test (speed.cloudflare.com).
+
+    Tidak memerlukan instalasi apa pun — hanya HTTP(S) biasa.
+    """
+    try:
+        import os
+
+        import requests
+    except ImportError:
+        return _empty_result("library 'requests' tidak tersedia")
+
+    result = _empty_result("")
+    server = "Cloudflare (speed.cloudflare.com)"
+
+    # --- Ping (TCP handshake ke 1.1.1.1:443) ---
+    result["ping_ms"] = _cloudflare_ping()
+
+    # --- Download: GET /__down?bytes=N (streaming) ---
+    download_bytes = 25_000_000  # ~25 MB
+    try:
+        url = f"https://speed.cloudflare.com/__down?bytes={download_bytes}"
+        t0 = time.perf_counter()
+        with requests.get(url, stream=True, timeout=30) as resp:
+            resp.raise_for_status()
+            received = 0
+            for chunk in resp.iter_content(chunk_size=1024 * 1024):
+                received += len(chunk)
+        elapsed = time.perf_counter() - t0
+        if elapsed > 0 and received > 0:
+            result["download_mbps"] = round((received * 8) / elapsed / 1_000_000, 2)
+    except Exception as exc:
+        logger.warning("Cloudflare download test gagal: %s", exc)
+
+    # --- Upload: POST /__up dengan data acak ~8 MB ---
+    try:
+        url = "https://speed.cloudflare.com/__up"
+        payload = os.urandom(8_000_000)
+        t0 = time.perf_counter()
+        resp = requests.post(url, data=payload, timeout=60)
+        elapsed = time.perf_counter() - t0
+        resp.raise_for_status()
+        if elapsed > 0:
+            result["upload_mbps"] = round((len(payload) * 8) / elapsed / 1_000_000, 2)
+    except Exception as exc:
+        logger.warning("Cloudflare upload test gagal: %s", exc)
+
+    if result["download_mbps"] is None and result["upload_mbps"] is None:
+        result["error"] = "Pengukuran Cloudflare gagal (jaringan mungkin lambat/terbatas)"
+        return result
+
+    result["ok"] = True
+    result["server"] = server
+    result["error"] = ""
+    return result
+
+
+def run_speedtest(timeout: int = 120) -> Dict:
+    """Jalankan pengukuran kecepatan internet dengan rantai fallback.
+
+    Urutan: speedtest-cli -> modul speedtest -> Cloudflare HTTP test.
+    Tidak pernah gagal secara diam-diam: jika semua metode gagal,
+    error dijelaskan dalam Bahasa Indonesia.
+
+    Mengembalikan dict: ok, download_mbps, upload_mbps, ping_ms,
+    server, error.
+    """
+    attempts = [
+        ("speedtest-cli", lambda: _try_speedtest_cli(timeout)),
+        ("modul speedtest", _try_speedtest_module),
+        ("cloudflare", _cloudflare_speedtest),
+    ]
+    errors = []
+    for name, fn in attempts:
+        try:
+            res = fn()
+        except Exception as exc:
+            res = _empty_result(f"{name}: {exc}")
+        if res.get("ok"):
+            logger.info("Speedtest berhasil via %s", name)
+            return res
+        errors.append(f"{name}: {res.get('error', 'gagal')}")
+        logger.info("Speedtest %s gagal, mencoba metode berikutnya", name)
+
+    return _empty_result("Semua metode speedtest gagal. " + " | ".join(errors))
 
 
 # ---------------------------------------------------------------------

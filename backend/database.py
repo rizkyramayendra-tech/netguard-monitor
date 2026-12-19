@@ -45,6 +45,7 @@ class Device(Base):
     hostname = Column(String(255), default="")
     vendor = Column(String(255), default="")
     status = Column(String(50), default="Perangkat Dikenal")
+    alias = Column(String(255), default="")  # Nama kustom perangkat
     first_seen = Column(DateTime, default=_utcnow)
     last_seen = Column(DateTime, default=_utcnow, onupdate=_utcnow)
 
@@ -56,6 +57,7 @@ class Device(Base):
             "hostname": self.hostname or "",
             "vendor": self.vendor or "",
             "status": self.status or "Perangkat Dikenal",
+            "alias": self.alias or "",
             "first_seen": self.first_seen.isoformat() if self.first_seen else "",
             "last_seen": self.last_seen.isoformat() if self.last_seen else "",
         }
@@ -159,8 +161,35 @@ SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 
 def init_db() -> None:
-    """Buat semua tabel jika belum ada."""
+    """Buat semua tabel jika belum ada + migrasi ringan untuk kolom baru."""
     Base.metadata.create_all(bind=engine)
+    _ensure_columns()
+
+
+def _ensure_columns() -> None:
+    """Tambahkan kolom baru ke tabel lama (migrasi ALTER TABLE sederhana)."""
+    migrations = {
+        "devices": {
+            "alias": "ALTER TABLE devices ADD COLUMN alias VARCHAR(255) DEFAULT ''",
+        },
+    }
+    try:
+        with engine.connect() as conn:
+            for table, cols in migrations.items():
+                existing = {
+                    row[1]
+                    for row in conn.exec_driver_sql(f"PRAGMA table_info({table})")
+                }
+                if not existing:
+                    continue
+                for col, ddl in cols.items():
+                    if col not in existing:
+                        conn.exec_driver_sql(ddl)
+            conn.commit()
+    except Exception as exc:  # noqa: BLE001 - migrasi tidak boleh mematikan app
+        import logging
+
+        logging.getLogger("netguard.db").warning("Migrasi DB gagal: %s", exc)
 
 
 def get_db():

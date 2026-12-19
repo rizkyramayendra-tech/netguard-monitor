@@ -2,8 +2,15 @@
 <html lang="id">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>NetGuard Monitor - Dasbor Keamanan Jaringan</title>
+  <meta name="description" content="NetGuard Monitor - Dasbor pemantauan keamanan & diagnostik jaringan" />
+  <meta name="theme-color" content="#0f172a" />
+  <link rel="manifest" href="/static/manifest.json" />
+  <link rel="icon" type="image/png" href="/static/icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="/static/icons/icon-192.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <style>
@@ -12,8 +19,12 @@
     @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
     .fade-in { animation: fadeIn .35s ease-out; }
     @keyframes fadeIn { from { opacity: 0; transform: translateY(4px);} to { opacity:1; transform:none;} }
+    .spinner { width: 18px; height: 18px; border: 2px solid rgba(255,255,255,.3); border-top-color: #fff; border-radius: 50%; animation: spin .8s linear infinite; display:inline-block; vertical-align: middle; }
+    @keyframes spin { to { transform: rotate(360deg); } }
     ::-webkit-scrollbar { width: 8px; height: 8px; }
     ::-webkit-scrollbar-thumb { background: #334155; border-radius: 4px; }
+    input.alias-input { background: transparent; border: 1px solid transparent; }
+    input.alias-input:hover, input.alias-input:focus { border-color: #334155; background: #0f172a; outline: none; }
   </style>
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen">
@@ -28,7 +39,7 @@
           </svg>
         </div>
         <div>
-          <h1 class="text-lg font-bold leading-tight">NetGuard Monitor</h1>
+          <h1 class="text-lg font-bold leading-tight">NetGuard Monitor <span class="text-xs align-middle px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400">v2.0</span></h1>
           <p class="text-xs text-slate-400">Dasbor Keamanan &amp; Diagnostik Jaringan</p>
         </div>
       </div>
@@ -136,19 +147,21 @@
           <h2 class="text-sm font-semibold text-slate-300 uppercase tracking-wide">
             Perangkat Terhubung <span id="device-count" class="text-emerald-400">(0)</span>
           </h2>
+          <span class="text-xs text-slate-500">Klik nama untuk memberi alias</span>
         </div>
-        <div class="overflow-x-auto max-h-96 overflow-y-auto">
+        <div class="overflow-x-auto max-h-[28rem] overflow-y-auto">
           <table class="w-full text-sm">
-            <thead class="sticky top-0 bg-slate-900">
+            <thead class="sticky top-0 bg-slate-900 z-10">
               <tr class="text-left text-xs text-slate-400 uppercase tracking-wide border-b border-slate-800">
-                <th class="py-2 pr-3">IP Address</th>
-                <th class="py-2 pr-3">MAC Address</th>
-                <th class="py-2 pr-3">Vendor</th>
-                <th class="py-2">Status</th>
+                <th class="py-2 pr-2">IP</th>
+                <th class="py-2 pr-2">Nama / Vendor</th>
+                <th class="py-2 pr-2">Status</th>
+                <th class="py-2 pr-2">Terakhir Aktif</th>
+                <th class="py-2">Aksi</th>
               </tr>
             </thead>
             <tbody id="device-table" class="divide-y divide-slate-800/60">
-              <tr><td colspan="4" class="py-6 text-center text-slate-500">Memuat data perangkat...</td></tr>
+              <tr><td colspan="5" class="py-6 text-center text-slate-500">Memuat data perangkat...</td></tr>
             </tbody>
           </table>
         </div>
@@ -156,15 +169,21 @@
 
       <!-- Log Keamanan -->
       <div class="rounded-xl border border-slate-800 bg-slate-900 p-5">
-        <h2 class="text-sm font-semibold text-slate-300 uppercase tracking-wide mb-4">Log Keamanan &amp; Peringatan</h2>
-        <div id="alert-log" class="space-y-2 max-h-96 overflow-y-auto pr-1">
+        <div class="flex items-center justify-between mb-4">
+          <h2 class="text-sm font-semibold text-slate-300 uppercase tracking-wide">Log Keamanan &amp; Peringatan</h2>
+          <button onclick="testAlert()"
+            class="text-xs px-3 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 hover:bg-amber-500/25 transition">
+            🧪 Simulasi Peringatan
+          </button>
+        </div>
+        <div id="alert-log" class="space-y-2 max-h-[24rem] overflow-y-auto pr-1">
           <p class="text-sm text-slate-500 py-6 text-center">Belum ada peringatan. Sistem IDS aktif memantau ARP spoofing &amp; SYN flood.</p>
         </div>
       </div>
     </section>
 
     <footer class="text-center text-xs text-slate-600 pb-6">
-      NetGuard Monitor &copy; 2026 — Agent + Backend + Frontend terpadu. Data tersimpan lokal di SQLite.
+      NetGuard Monitor v2.0 &copy; 2026 — Agent + Backend + Frontend terpadu. Data tersimpan lokal di SQLite.
     </footer>
   </main>
 
@@ -175,12 +194,13 @@
   const WS_URL = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws';
   let ws = null;
   let reconnectTimer = null;
+  let devicesCache = [];
 
   const statusLabels = {
-    ok:      { text: 'Normal',            cls: 'text-emerald-400', dot: 'bg-emerald-400', border: 'border-emerald-500/40' },
-    warning: { text: 'Perlu Perhatian',   cls: 'text-amber-400',   dot: 'bg-amber-400',   border: 'border-amber-500/40' },
-    critical:{ text: 'Bermasalah',        cls: 'text-red-400',     dot: 'bg-red-400',     border: 'border-red-500/40' },
-    unknown: { text: 'Tidak Diketahui',   cls: 'text-slate-400',   dot: 'bg-slate-500',   border: 'border-slate-700' },
+    ok:      { text: 'Normal',            cls: 'text-emerald-400', dot: 'bg-emerald-400' },
+    warning: { text: 'Perlu Perhatian',   cls: 'text-amber-400',   dot: 'bg-amber-400' },
+    critical:{ text: 'Bermasalah',        cls: 'text-red-400',     dot: 'bg-red-400' },
+    unknown: { text: 'Tidak Diketahui',   cls: 'text-slate-400',   dot: 'bg-slate-500' },
   };
 
   function setDot(id, status) {
@@ -219,15 +239,12 @@
     const diag = state.diagnostics || {};
     const targets = diag.targets || {};
 
-    // --- Kartu status keseluruhan ---
     const overall = setDot('overall-dot', diag.overall_status || 'unknown');
     document.getElementById('overall-cause').textContent = diag.root_cause || 'Menunggu data...';
     document.getElementById('overall-cause').className = 'text-xl font-bold ' + overall.cls;
     document.getElementById('overall-detail').textContent = diag.detail || '';
 
-    // --- Router ---
     renderTarget('router', targets.router);
-    // --- ISP (rata-rata DNS publik) ---
     const dnsTargets = Object.entries(targets).filter(([k]) => k !== 'router');
     if (dnsTargets.length) {
       const reachable = dnsTargets.filter(([,t]) => t.reachable);
@@ -239,19 +256,15 @@
       setIspCard(ispStatus, avgLat, worstLoss);
     }
 
-    // --- Grafik ---
     updateChart(state.latency_history || {});
-
-    // --- Tabel perangkat ---
-    renderDevices(state.devices || []);
-
-    // --- Speedtest terakhir ---
+    devicesCache = state.devices || [];
+    renderDevices(devicesCache);
     renderSpeedtest(state.speedtest || {});
   }
 
   function renderTarget(prefix, t) {
     if (!t) return;
-    const s = setDot(prefix + '-dot', t.status || (t.reachable ? 'ok' : 'critical'));
+    setDot(prefix + '-dot', t.status || (t.reachable ? 'ok' : 'critical'));
     document.getElementById(prefix + '-latency').textContent = t.latency_ms != null ? Math.round(t.latency_ms) : '--';
     document.getElementById(prefix + '-loss').textContent = (t.packet_loss ?? 0).toFixed(0) + '%';
     if (prefix === 'router') document.getElementById('router-ip').textContent = t.ip || '--';
@@ -289,7 +302,6 @@
   };
 
   function updateChart(history) {
-    // Ambil union label waktu
     const allTimes = new Set();
     for (const k of Object.keys(history)) history[k].forEach(p => allTimes.add(p.t));
     const labels = [...allTimes].sort().slice(-60);
@@ -314,27 +326,75 @@
   }
 
   // ======================================================================
-  // Tabel perangkat
+  // Tabel perangkat + manajemen alias
   // ======================================================================
+  function fmtTime(iso) {
+    if (!iso) return '-';
+    try { return new Date(iso).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' }); }
+    catch { return iso; }
+  }
+
   function renderDevices(devices) {
     document.getElementById('device-count').textContent = `(${devices.length})`;
     const tbody = document.getElementById('device-table');
     if (!devices.length) {
-      tbody.innerHTML = '<tr><td colspan="4" class="py-6 text-center text-slate-500">Belum ada perangkat terdeteksi.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="5" class="py-6 text-center text-slate-500">Belum ada perangkat terdeteksi.</td></tr>';
       return;
     }
     tbody.innerHTML = devices.map(d => {
       const isAsing = d.status === 'Perangkat Asing';
       const badge = isAsing
-        ? '<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-red-500/15 text-red-400 border border-red-500/30">Perangkat Asing</span>'
-        : '<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">Dikenal</span>';
+        ? '<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-red-500/15 text-red-400 border border-red-500/30 whitespace-nowrap">Perangkat Asing</span>'
+        : '<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 whitespace-nowrap">Dikenal</span>';
+      const displayName = d.alias || d.hostname || d.vendor || '';
+      const knownBtn = isAsing
+        ? `<button onclick="markKnown(${d.id})" class="text-[11px] px-2 py-1 rounded bg-sky-500/15 border border-sky-500/30 text-sky-300 hover:bg-sky-500/25 transition whitespace-nowrap">✓ Tandai Dikenal</button>`
+        : '';
       return `<tr class="fade-in">
-        <td class="py-2 pr-3 font-mono text-xs">${esc(d.ip || '-')}</td>
-        <td class="py-2 pr-3 font-mono text-xs text-slate-400">${esc(d.mac || '-')}</td>
-        <td class="py-2 pr-3 text-xs">${esc(d.vendor || '-')}</td>
-        <td class="py-2">${badge}</td>
+        <td class="py-2 pr-2 font-mono text-xs whitespace-nowrap">${esc(d.ip || '-')}</td>
+        <td class="py-2 pr-2">
+          <div class="text-xs font-medium text-slate-200">${esc(displayName || '-')}</div>
+          <div class="text-[10px] text-slate-500 font-mono">${esc(d.mac || '-')}</div>
+          ${d.alias && d.hostname ? `<div class="text-[10px] text-slate-500">host: ${esc(d.hostname)}</div>` : ''}
+          <input class="alias-input w-28 text-[11px] text-slate-300 mt-1 px-1 py-0.5 rounded"
+                 placeholder="Beri nama..." value="${esc(d.alias || '')}"
+                 onchange="saveAlias(${d.id}, this.value)" />
+        </td>
+        <td class="py-2 pr-2">${badge}</td>
+        <td class="py-2 pr-2 text-[11px] text-slate-400 whitespace-nowrap">${fmtTime(d.last_seen)}</td>
+        <td class="py-2 whitespace-nowrap">
+          ${knownBtn}
+          <button onclick="deleteDevice(${d.id})" class="text-[11px] px-2 py-1 rounded bg-red-500/10 border border-red-500/25 text-red-300 hover:bg-red-500/20 transition whitespace-nowrap">🗑 Hapus</button>
+        </td>
       </tr>`;
     }).join('');
+  }
+
+  async function saveAlias(id, value) {
+    try {
+      await fetch(`/api/devices/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ alias: value }),
+      });
+    } catch (e) { console.warn('Gagal menyimpan alias', e); }
+  }
+
+  async function markKnown(id) {
+    try {
+      await fetch(`/api/devices/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mark_known: true }),
+      });
+    } catch (e) { console.warn('Gagal menandai perangkat', e); }
+  }
+
+  async function deleteDevice(id) {
+    if (!confirm('Hapus perangkat ini dari daftar?')) return;
+    try {
+      await fetch(`/api/devices/${id}`, { method: 'DELETE' });
+    } catch (e) { console.warn('Gagal menghapus perangkat', e); }
   }
 
   // ======================================================================
@@ -351,16 +411,16 @@
     const log = document.getElementById('alert-log');
     if (log.querySelector('p')) log.innerHTML = '';
     const sev = severityStyle[alert.severity] || severityStyle.info;
+    const simulasi = alert.extra && alert.extra.simulasi ? ' <span class="text-[10px] px-1 rounded bg-white/10">[SIMULASI]</span>' : '';
     const time = alert.timestamp ? new Date(alert.timestamp).toLocaleTimeString('id-ID') : new Date().toLocaleTimeString('id-ID');
     const div = document.createElement('div');
     div.className = `fade-in rounded-lg border ${sev} px-3 py-2 text-sm`;
-    div.innerHTML = `<div class="flex justify-between"><span class="font-semibold">${esc(alert.title || 'Peringatan')}</span><span class="text-xs opacity-70 font-mono">${time}</span></div>
+    div.innerHTML = `<div class="flex justify-between"><span class="font-semibold">${esc(alert.title || 'Peringatan')}${simulasi}</span><span class="text-xs opacity-70 font-mono">${time}</span></div>
       <p class="text-xs mt-1 opacity-90">${esc(alert.description || '')}</p>`;
     log.prepend(div);
     while (log.children.length > 50) log.lastChild.remove();
   }
 
-  // Muat riwayat alert saat halaman dibuka
   async function loadAlerts() {
     try {
       const res = await fetch('/api/alerts?limit=50');
@@ -369,54 +429,88 @@
     } catch (e) { console.warn('Gagal memuat alerts', e); }
   }
 
+  async function testAlert() {
+    try {
+      await fetch('/api/test-alert', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: 'Peringatan Uji Coba',
+          description: 'Ini adalah peringatan simulasi untuk menguji notifikasi real-time NetGuard Monitor.',
+          severity: 'warning',
+        }),
+      });
+    } catch (e) { console.warn('Gagal mengirim peringatan uji', e); }
+  }
+
   // ======================================================================
   // Speedtest
   // ======================================================================
   function renderSpeedtest(st) {
     const box = document.getElementById('speedtest-result');
     if (!st || (!st.download_mbps && !st.upload_mbps)) {
-      box.innerHTML = '<p class="text-slate-500">Belum ada pengukuran.</p>';
+      if (!speedtestRunning) box.innerHTML = '<p class="text-slate-500">Belum ada pengukuran.</p>';
       return;
     }
+    const serverLine = st.server ? `<p class="text-xs text-slate-500">Server: ${esc(st.server)}</p>` : '';
+    const errLine = st.error ? `<p class="text-xs text-amber-400">${esc(st.error)}</p>` : '';
     box.innerHTML = `
       <p>⬇ Download: <b class="text-emerald-400">${st.download_mbps != null ? st.download_mbps.toFixed(2) : '--'} Mbps</b></p>
       <p>⬆ Upload: <b class="text-sky-400">${st.upload_mbps != null ? st.upload_mbps.toFixed(2) : '--'} Mbps</b></p>
       <p>⏱ Ping: <b>${st.ping_ms != null ? st.ping_ms.toFixed(0) : '--'} ms</b></p>
+      ${serverLine}${errLine}
       ${st.timestamp ? `<p class="text-xs text-slate-500">${new Date(st.timestamp).toLocaleString('id-ID')}</p>` : ''}`;
   }
 
+  let speedtestRunning = false;
+
   async function triggerSpeedtest() {
     const btn = document.getElementById('btn-speedtest');
+    speedtestRunning = true;
     btn.disabled = true;
-    btn.textContent = '⏳ Mengukur...';
-    document.getElementById('speedtest-result').innerHTML = '<p class="text-sky-400">Pengukuran sedang berjalan, harap tunggu (bisa memakan waktu 1-2 menit)...</p>';
+    btn.innerHTML = '<span class="spinner"></span> Sedang mengukur kecepatan...';
+    document.getElementById('speedtest-result').innerHTML =
+      '<p class="text-sky-400 flex items-center gap-2"><span class="spinner"></span> Sedang mengukur kecepatan...</p>';
     try {
-      await fetch('/api/speedtest', { method: 'POST' });
-    } catch (e) { console.warn(e); }
-    setTimeout(() => { btn.disabled = false; btn.textContent = '⚡ Jalankan Speedtest'; }, 500);
+      const res = await fetch('/api/speedtest', { method: 'POST' });
+      const data = await res.json();
+      if (data.result) renderSpeedtest({ ...data.result, timestamp: new Date().toISOString() });
+      else renderSpeedtest({ ok: false, error: data.error || 'Speedtest gagal' });
+    } catch (e) {
+      console.warn(e);
+      document.getElementById('speedtest-result').innerHTML =
+        '<p class="text-red-400">Koneksi ke server terputus saat speedtest.</p>';
+    } finally {
+      speedtestRunning = false;
+      btn.disabled = false;
+      btn.textContent = '⚡ Jalankan Speedtest';
+    }
   }
 
   async function triggerScan() {
     const btn = document.getElementById('btn-scan');
     btn.disabled = true;
-    btn.textContent = '⏳ Memindai...';
+    btn.innerHTML = '<span class="spinner"></span> Memindai jaringan...';
     try {
-      const res = await fetch('/api/scan', { method: 'POST' });
-      const data = await res.json();
-      console.log('Scan result:', data);
+      await fetch('/api/scan', { method: 'POST' });
     } catch (e) { console.warn(e); }
-    setTimeout(() => { btn.disabled = false; btn.textContent = '🔄 Scan Ulang Jaringan'; }, 4000);
+    setTimeout(() => { btn.disabled = false; btn.textContent = '🔄 Scan Ulang Jaringan'; }, 6000);
   }
 
   // ======================================================================
   // Util & init
   // ======================================================================
   function esc(s) {
-    return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   }
 
   function tickClock() {
     document.getElementById('clock').textContent = new Date().toLocaleString('id-ID');
+  }
+
+  // PWA: daftarkan service worker (opsional, agar bisa "Add to Home Screen")
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/static/sw.js').catch(() => {});
   }
 
   connectWS();

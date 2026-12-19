@@ -2,6 +2,8 @@
 
 **NetGuard Monitor** adalah aplikasi all-in-one untuk memantau keamanan dan kesehatan jaringan lokal Anda. Aplikasi ini menggabungkan *device discovery*, *diagnostik router & ISP*, *sistem deteksi intrusi (IDS)*, notifikasi **Telegram**, dan **dasbor web real-time** dalam satu paket yang mudah dijalankan.
 
+> **v2.0** — Pemindai jaringan andal tanpa Npcap (ping sweep + ARP cache), speedtest dengan fallback Cloudflare, alias & manajemen perangkat, dukungan PWA (Add to Home Screen), dan URL LAN untuk akses dari HP.
+
 ---
 
 ## ✨ Fitur Utama

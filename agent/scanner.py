@@ -15,8 +15,10 @@ Catatan:
 import ipaddress
 import logging
 import platform
+import re
 import socket
 import subprocess
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
@@ -125,6 +127,114 @@ def mac_vendor(mac: str) -> str:
 
 
 # ---------------------------------------------------------------------
+# Ping Sweep + System ARP Cache (fallback tanpa Npcap/root)
+# ---------------------------------------------------------------------
+def _ping_once(ip: str, timeout_ms: int = 500) -> bool:
+    """Ping satu host; kembalikan True jika merespons."""
+    if platform.system() == "Windows":
+        cmd = ["ping", "-n", "1", "-w", str(timeout_ms), ip]
+    else:
+        cmd = ["ping", "-c", "1", "-W", "1", ip]
+    try:
+        proc = subprocess.run(
+            cmd,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=3,
+        )
+        return proc.returncode == 0
+    except Exception:
+        return False
+
+
+def _get_arp_table() -> Dict[str, str]:
+    """Baca tabel ARP sistem operasi -> {ip: mac}.
+
+    Mendukung format Windows (`arp -a`: "IP  mac  dynamic") dan
+    Linux (`arp -a` / `ip neigh`: "host (ip) at mac [ether] on iface").
+    """
+    table: Dict[str, str] = {}
+    try:
+        out = subprocess.check_output(["arp", "-a"], text=True, timeout=8)
+    except Exception:
+        # Linux alternatif: ip neigh show
+        try:
+            out = subprocess.check_output(["ip", "neigh"], text=True, timeout=8)
+        except Exception:
+            return table
+
+    ip_re = re.compile(r"(\d{1,3}(?:\.\d{1,3}){3})")
+    mac_re = re.compile(r"([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}")
+
+    for line in out.splitlines():
+        mac_match = mac_re.search(line)
+        if not mac_match:
+            continue
+        mac = mac_match.group(0).replace("-", ":").upper()
+        # Windows: IP ada di awal baris; Linux: IP di dalam kurung
+        ip_match = ip_re.search(line)
+        if ip_match:
+            ip = ip_match.group(1)
+            # Abaikan broadcast/multicast & MAC invalid
+            if not ip.endswith(".255") and mac != "FF:FF:FF:FF:FF:FF":
+                table[ip] = mac
+    return table
+
+
+def ping_sweep_devices(subnet: str, max_hosts: int = 254) -> List[Dict]:
+    """Ping sweep seluruh host subnet secara konkuren, lalu cocokkan
+    dengan tabel ARP OS untuk mendapatkan alamat MAC.
+
+    Metode ini andal di Windows biasa tanpa Npcap/Administrator.
+    """
+    try:
+        network = ipaddress.ip_network(subnet, strict=False)
+    except ValueError:
+        return []
+
+    hosts = []
+    for ip in network.hosts():
+        hosts.append(str(ip))
+        if len(hosts) >= max_hosts:
+            break
+    if not hosts:
+        return []
+
+    alive_ips: List[str] = []
+    workers = min(128, len(hosts))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = {pool.submit(_ping_once, ip): ip for ip in hosts}
+        for fut in as_completed(futures):
+            ip = futures[fut]
+            try:
+                if fut.result():
+                    alive_ips.append(ip)
+            except Exception:
+                pass
+
+    if not alive_ips:
+        return []
+
+    # Beri ARP cache sedikit waktu untuk terisi, lalu baca tabel
+    arp_table = _get_arp_table()
+
+    now = datetime.now(timezone.utc).isoformat()
+    devices: List[Dict] = []
+    for ip in sorted(alive_ips, key=lambda x: tuple(int(p) for p in x.split("."))):
+        mac = arp_table.get(ip, "00:00:00:00:00:00")
+        devices.append(
+            {
+                "ip": ip,
+                "mac": mac,
+                "hostname": _resolve_hostname(ip),
+                "vendor": mac_vendor(mac) if mac != "00:00:00:00:00:00" else "Vendor Tidak Diketahui",
+                "last_seen": now,
+            }
+        )
+    return devices
+
+
+# ---------------------------------------------------------------------
 # ARP Scan utama
 # ---------------------------------------------------------------------
 def _warn_privileges() -> None:
@@ -144,60 +254,86 @@ def _warn_privileges() -> None:
 
 
 def arp_scan(subnet: Optional[str] = None, timeout: int = 3) -> List[Dict]:
-    """Lakukan ARP scan pada subnet dan kembalikan daftar perangkat.
+    """Pindai jaringan dan kembalikan daftar perangkat.
+
+    Strategi ganda:
+        1. ARP scan Scapy (primer, akurat) — butuh Npcap/root.
+        2. Ping sweep konkuren + tabel ARP OS (fallback andal di
+           Windows tanpa Npcap). Hasil keduanya digabung berdasarkan IP.
 
     Setiap item berisi: ip, mac, hostname, vendor, last_seen.
     """
     subnet = subnet or detect_subnet()
     _warn_privileges()
 
+    devices: List[Dict] = []
+    seen_ips = set()
+    now = datetime.now(timezone.utc).isoformat()
+    scapy_ok = False
+
+    # --- Metode 1: ARP scan Scapy ------------------------------------
     try:
         from scapy.all import ARP, Ether, srp, conf
     except ImportError:
         logger.error("Scapy belum terinstal. Jalankan: pip install scapy")
-        return []
+    else:
+        conf.verb = 0
+        try:
+            packet = Ether(dst="ff:ff:ff:ff:ff:ff") / ARP(pdst=subnet)
+            answered, _unanswered = srp(packet, timeout=timeout, retry=1, verbose=0)
+            scapy_ok = True
+            for _sent, received in answered:
+                ip = received.psrc
+                mac = received.hwsrc.upper()
+                devices.append(
+                    {
+                        "ip": ip,
+                        "mac": mac,
+                        "hostname": _resolve_hostname(ip),
+                        "vendor": mac_vendor(mac),
+                        "last_seen": now,
+                    }
+                )
+                seen_ips.add(ip)
+        except PermissionError as exc:
+            logger.warning(
+                "ARP scan Scapy ditolak (butuh Npcap/root): %s. "
+                "Beralih ke ping sweep + ARP cache.",
+                exc,
+            )
+        except Exception as exc:
+            logger.warning("ARP scan Scapy gagal: %s. Beralih ke ping sweep.", exc)
 
-    # Scapy kadang mencetak banner/noise; matikan verbosity
-    conf.verb = 0
-
-    answered = []
+    # --- Metode 2: Ping sweep + ARP cache OS --------------------------
+    # Selalu dijalankan sebagai pelengkap; jika Scapy gagal total,
+    # metode ini tetap menjamin perangkat terdeteksi.
     try:
-        # Ether()/ARP() request broadcast pada seluruh subnet
-        packet = Ether(dst="ff:ff:ff:ff:ff:ff") / ARP(pdst=subnet)
-        answered, _unanswered = srp(packet, timeout=timeout, retry=1, verbose=0)
-    except PermissionError as exc:
-        logger.error(
-            "Izin ditolak saat ARP scan: %s. "
-            "Di Windows pasang Npcap & jalankan sebagai Administrator; "
-            "di Linux jalankan dengan sudo.",
-            exc,
-        )
+        sweep = ping_sweep_devices(subnet)
+        added = 0
+        for dev in sweep:
+            if dev["ip"] in seen_ips:
+                continue
+            devices.append(dev)
+            seen_ips.add(dev["ip"])
+            added += 1
+        if added:
+            logger.info("Ping sweep menemukan %d perangkat tambahan", added)
     except Exception as exc:
-        logger.error("Gagal melakukan ARP scan pada %s: %s", subnet, exc)
+        logger.error("Ping sweep gagal: %s", exc)
 
-    devices: List[Dict] = []
-    now = datetime.now(timezone.utc).isoformat()
-
-    for _sent, received in answered:
-        ip = received.psrc
-        mac = received.hwsrc.upper()
-        hostname = _resolve_hostname(ip)
-
-        devices.append(
-            {
-                "ip": ip,
-                "mac": mac,
-                "hostname": hostname,
-                "vendor": mac_vendor(mac),
-                "last_seen": now,
-            }
-        )
-
-    # Tambahkan gateway dan host lokal jika belum muncul di hasil scan
-    # (misalnya karena device tidak merespons ARP broadcast)
+    # --- Host lokal & gateway ----------------------------------------
     _merge_local_host(devices, now)
 
-    logger.info("ARP scan %s menemukan %d perangkat", subnet, len(devices))
+    # Beri label "Router/Gateway" pada perangkat gateway
+    gw = detect_gateway()
+    if gw:
+        for dev in devices:
+            if dev["ip"] == gw and not dev.get("hostname"):
+                dev["hostname"] = "Router/Gateway"
+
+    logger.info(
+        "Scan %s selesai: %d perangkat (scapy=%s)", subnet, len(devices), scapy_ok
+    )
     return devices
 
 
@@ -241,9 +377,21 @@ def _get_local_mac() -> str:
     try:
         from scapy.all import get_if_hwaddr, conf
 
-        return get_if_hwaddr(conf.iface).upper()
+        mac = get_if_hwaddr(conf.iface)
+        if mac and mac != "00:00:00:00:00:00":
+            return mac.upper()
     except Exception:
-        return "00:00:00:00:00:00"
+        pass
+    # Fallback: MAC node pertama yang dilaporkan OS (uuid.getnode)
+    try:
+        import uuid
+
+        node = uuid.getnode()
+        if node and (node >> 40) % 2 == 0:  # bukan multicast
+            return ":".join(f"{(node >> s) & 0xFF:02X}" for s in range(40, -1, -8))
+    except Exception:
+        pass
+    return "00:00:00:00:00:00"
 
 
 def _resolve_hostname(ip: str) -> str:
