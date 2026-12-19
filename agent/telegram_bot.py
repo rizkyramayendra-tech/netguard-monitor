@@ -4,9 +4,13 @@ Fitur:
     - Mengirim alert real-time (perangkat asing, internet putus, serangan)
       dalam Bahasa Indonesia.
     - Perintah interaktif:
-        /status     -> ringkasan kesehatan jaringan
-        /devices    -> daftar perangkat yang terhubung
-        /speedtest  -> jalankan pengukuran kecepatan internet
+        /status              -> ringkasan kesehatan jaringan
+        /devices             -> daftar perangkat yang terhubung
+        /unknown             -> daftar perangkat asing/belum dipercaya
+        /intruder [on|off]   -> atur Mode Waspada Penyusup
+        /scan                -> picu pemindaian ulang jaringan
+        /ping <ip>           -> ping IP tertentu
+        /speedtest           -> jalankan pengukuran kecepatan internet
 
 Bot ini diimplementasikan dengan Bot API Telegram murni (HTTP long
 polling via `requests`) sehingga tidak memerlukan dependensi tambahan
@@ -42,6 +46,9 @@ class TelegramBot:
         on_devices: Optional[Callable[[], str]] = None,
         on_speedtest: Optional[Callable[[], str]] = None,
         on_scan: Optional[Callable[[], str]] = None,
+        on_unknown: Optional[Callable[[], str]] = None,
+        on_intruder: Optional[Callable[[str], str]] = None,
+        on_ping: Optional[Callable[[str], str]] = None,
     ):
         self.token = (token if token is not None else config.TELEGRAM_BOT_TOKEN).strip()
         self.chat_id = (chat_id if chat_id is not None else config.TELEGRAM_CHAT_ID).strip()
@@ -51,6 +58,9 @@ class TelegramBot:
         self.on_devices = on_devices or (lambda: "Daftar perangkat tidak tersedia.")
         self.on_speedtest = on_speedtest or (lambda: "Speedtest tidak tersedia.")
         self.on_scan = on_scan or (lambda: "Scan tidak tersedia.")
+        self.on_unknown = on_unknown or (lambda: "Data perangkat tidak tersedia.")
+        self.on_intruder = on_intruder or (lambda arg="": "Pengaturan tidak tersedia.")
+        self.on_ping = on_ping or (lambda ip: "Ping tidak tersedia.")
 
         self._running = False
         self._thread: Optional[threading.Thread] = None
@@ -219,14 +229,19 @@ class TelegramBot:
 
         command = text.split()[0].split("@")[0].lower() if text else ""
 
+        args = text.split()[1:]
+
         if command == "/start" or command == "/help":
             self._reply(
                 chat_id,
                 "🤖 <b>NetGuard Monitor Bot</b>\n\n"
                 "Perintah yang tersedia:\n"
                 "• /status - Status kesehatan jaringan\n"
-                "• /devices - Daftar perangkat terhubung\n"
+                "• /devices - Daftar semua perangkat terhubung\n"
+                "• /unknown - Daftar perangkat asing/belum dipercaya\n"
+                "• /intruder [on|off] - Atur Mode Waspada Penyusup\n"
                 "• /scan - Picu pemindaian ulang jaringan\n"
+                "• /ping <ip> - Ping IP tertentu (contoh: /ping 192.168.18.1)\n"
                 "• /speedtest - Uji kecepatan internet\n"
                 "• /help - Tampilkan bantuan ini",
             )
@@ -234,12 +249,27 @@ class TelegramBot:
             self._reply(chat_id, self.on_status())
         elif command == "/devices":
             self._reply(chat_id, self.on_devices())
+        elif command == "/unknown":
+            self._reply(chat_id, self.on_unknown())
+        elif command == "/intruder":
+            arg = args[0].lower() if args else ""
+            self._reply(chat_id, self.on_intruder(arg))
         elif command == "/scan":
             self._reply(chat_id, "🔍 Memindai ulang jaringan, harap tunggu...")
             threading.Thread(
                 target=lambda: self._reply(chat_id, self.on_scan()),
                 daemon=True,
             ).start()
+        elif command == "/ping":
+            ip = args[0] if args else ""
+            if not ip:
+                self._reply(chat_id, "Format: /ping <alamat-ip>\nContoh: /ping 192.168.18.1")
+            else:
+                self._reply(chat_id, f"📶 Mem-ping <code>{ip}</code>, harap tunggu...")
+                threading.Thread(
+                    target=lambda ip=ip: self._reply(chat_id, self.on_ping(ip)),
+                    daemon=True,
+                ).start()
         elif command == "/speedtest":
             self._reply(chat_id, "⏳ Menjalankan speedtest, harap tunggu...")
             # Jalankan di thread terpisah agar polling tidak terblokir

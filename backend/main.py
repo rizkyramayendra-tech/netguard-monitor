@@ -15,6 +15,7 @@ atau melalui run.py di root proyek.
 import asyncio
 import csv
 import io
+import ipaddress
 import json
 import logging
 import threading
@@ -563,10 +564,15 @@ def _tg_status_text() -> str:
 
 
 _TYPE_LABELS = {
-    "router": "Router/Gateway",
-    "phone": "HP/Mobile",
+    "router": "Router/Modem",
+    "repeater": "WiFi Repeater/AP",
+    "phone": "Smartphone/HP",
     "pc": "Laptop/PC",
-    "tv": "Smart TV/IoT",
+    "tv": "Smart TV/STB",
+    "cctv": "Kamera CCTV",
+    "printer": "Printer",
+    "console": "Konsol Game",
+    "iot": "Smart Home/IoT",
     "other": "Perangkat",
 }
 
@@ -633,6 +639,84 @@ def _tg_speedtest_text() -> str:
     except Exception as exc:
         logger.error("Speedtest via Telegram gagal: %s", exc)
         return f"❌ Speedtest error: {exc}"
+
+
+def _tg_unknown_text() -> str:
+    """Daftar perangkat asing / belum dipercaya untuk /unknown."""
+    with _state_lock:
+        devices = list(_devices_cache)
+
+    unknown = [d for d in devices if d.get("status") == "Perangkat Asing"]
+    if not unknown:
+        return "✅ <b>Tidak ada perangkat asing.</b>\n\nSemua perangkat di jaringan sudah dipercaya."
+
+    lines = [f"⚠️ <b>Perangkat Asing ({len(unknown)})</b>\n"]
+    for d in unknown[:20]:
+        icon = "🟢" if d.get("is_online") else "⚫"
+        name = d.get("alias") or d.get("hostname") or _TYPE_LABELS.get(d.get("device_type"), "Perangkat")
+        lines.append(
+            f"{icon} <b>{name}</b>\n"
+            f"   <code>{d.get('ip','')}</code> | {d.get('vendor','-')}\n"
+            f"   MAC: <code>{d.get('mac','')}</code>"
+        )
+    return "\n".join(lines)
+
+
+def _tg_intruder_text(arg: str = "") -> str:
+    """Atur Mode Waspada Penyusup via /intruder [on|off]."""
+    arg = (arg or "").strip().lower()
+    current = bool(_settings.get("intruder_enabled", True))
+
+    if arg in ("on", "aktif", "1", "ya"):
+        new_state = True
+    elif arg in ("off", "nonaktif", "mati", "0", "tidak"):
+        new_state = False
+    elif arg == "":
+        # Tanpa argumen -> toggle status saat ini
+        new_state = not current
+    else:
+        return (
+            "Penggunaan: /intruder on atau /intruder off\n"
+            f"Status saat ini: <b>{'AKTIF' if current else 'nonaktif'}</b>"
+        )
+
+    _settings["intruder_enabled"] = new_state
+    _save_settings()
+    state_text = "AKTIF" if new_state else "nonaktif"
+    emoji = "🚨" if new_state else "🛡"
+    return (
+        f"{emoji} <b>Mode Waspada Penyusup {state_text}</b>\n\n"
+        + (
+            "Perangkat asing baru akan memicu alarm merah & notifikasi segera."
+            if new_state
+            else "Notifikasi perangkat asing kembali ke mode standar."
+        )
+    )
+
+
+def _tg_ping_text(ip: str) -> str:
+    """Ping IP tertentu dan laporkan latency (ms) + status."""
+    ip = (ip or "").strip()
+    try:
+        ipaddress.ip_address(ip)
+    except ValueError:
+        return "Format IP tidak valid. Contoh: /ping 192.168.18.1"
+
+    result = diag.ping_target("device", ip, count=4)
+    if result.reachable:
+        lat = f"{result.latency_ms:.0f} ms" if result.latency_ms is not None else "-"
+        return (
+            f"📶 <b>Hasil Ping ke {ip}</b>\n\n"
+            f"• Status: <b>TERJANGKAU</b>\n"
+            f"• Latency: <b>{lat}</b>\n"
+            f"• Packet Loss: <b>{result.packet_loss:.0f}%</b>"
+        )
+    return (
+        f"📶 <b>Hasil Ping ke {ip}</b>\n\n"
+        f"• Status: <b>TIDAK TERJANGKAU</b>\n"
+        f"• Packet Loss: <b>{result.packet_loss:.0f}%</b>\n"
+        "Perangkat mungkin mati atau memblokir ICMP."
+    )
 
 
 # ---------------------------------------------------------------------
@@ -711,6 +795,9 @@ async def lifespan(app: FastAPI):
         on_devices=_tg_devices_text,
         on_speedtest=_tg_speedtest_text,
         on_scan=_tg_scan_text,
+        on_unknown=_tg_unknown_text,
+        on_intruder=_tg_intruder_text,
+        on_ping=_tg_ping_text,
     )
     # Terapkan kredensial dari file .env (fallback) lalu file settings
     _notifier.apply_settings(
@@ -896,7 +983,10 @@ class DevicePatch(BaseModel):
     device_type: Optional[str] = None  # router|phone|pc|tv|other|""
 
 
-VALID_DEVICE_TYPES = {"", "router", "phone", "pc", "tv", "other"}
+VALID_DEVICE_TYPES = {
+    "", "router", "repeater", "phone", "pc", "tv",
+    "cctv", "printer", "console", "iot", "other",
+}
 
 
 @app.patch("/api/devices/{device_id}")

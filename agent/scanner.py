@@ -306,23 +306,157 @@ def is_private_mac(mac: str) -> bool:
         return False
 
 
+# ---------------------------------------------------------------------
+# Klasifikasi multi-signal: hostname + vendor OUI + probing port
+# ---------------------------------------------------------------------
+# Tipe yang didukung (10 kategori + fallback)
+DEVICE_TYPES = (
+    "router", "repeater", "phone", "pc", "tv",
+    "cctv", "printer", "console", "iot", "other",
+)
+
+# Pola hostname -> tipe (diperiksa berurutan, first-match)
+_HOSTNAME_RULES = [
+    ("cctv",    ("cam-", "cam_", "ipc-", "nvr", "dvr", "cctv")),
+    ("printer", ("prn-", "print", "epson", "canon")),
+    ("console", ("xbox", "ps4", "ps5", "playstation", "nintendo", "steam deck")),
+    ("pc",      ("desktop-", "desk-", "pc-", "laptop", "notebook", "thinkpad",
+                 "macbook", "imac", "win-", "window")),
+    ("phone",   ("android-", "iphone", "ipad", "galaxy", "sm-", "redmi", "poco",
+                 "oppo", "vivo", "realme", "infinix", "tecno", "honor", "pixel",
+                 "oneplus", "mobile")),
+    ("tv",      ("bravia", "mibox", "android tv", "smart tv", "tv-", "stb",
+                 "mag ", "formuler", "roku", "firetv", "aft")),
+    ("repeater",("repeater", "extender", "range-ext")),
+    ("iot",     ("tuya", "sonoff", "shelly", "tasmota", "smart-plug", "smartbulb")),
+]
+
+# Kata kunci vendor OUI -> tipe (first-match, huruf kecil)
+_VENDOR_RULES = [
+    ("cctv",    ("hikvision", "dahua", "ezviz", "uniview", "axis communications",
+                 "vivotek", "tiandy", "xm", "cp plus", "imou")),
+    ("printer", ("epson", "canon", "brother", "lexmark", "kyocera", "ricoh",
+                 "xerox", "okidata", "zebra", "hewlett", "hp inc", "teracopy")),
+    ("console", ("microsoft", "sony interactive", "nintendo", "valve")),
+    ("iot",     ("tuya", "espressif", "broadlink", "sonoff", "tasmota", "shelly",
+                 "aqara", "signify", "hue ", "wemo", "kasa", "smartlife",
+                 "lumi ", "imou", "gosund", "meross", "teckin")),
+    # Vendor perangkat jaringan non-gateway -> kemungkinan repeater/AP
+    ("repeater",("tp-link", "tenda", "totolink", "earda", "mikrotik",
+                 "routerboard", "ubiquiti", "netgear", "d-link", "linksys", "mercusys",
+                 "cudy", "keenetic", "huawei", "zte", "fiberhome", "draytek",
+                 "zyxel", "asus", "netis", "toto link")),
+]
+
+# Port TCP yang di-probe untuk perangkat belum terklasifikasi
+_PROBE_PORTS = (445, 135, 139, 554, 8008, 8009, 7000, 9100, 515, 631)
+_PROBE_TIMEOUT = 0.5
+
+
+def _port_open(ip: str, port: int) -> bool:
+    """Cek satu port TCP dengan timeout sangat singkat."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.settimeout(_PROBE_TIMEOUT)
+            return sock.connect_ex((ip, port)) == 0
+    except OSError:
+        return False
+
+
+def _probe_ports(ip: str) -> set:
+    """Probe semua port kandidat secara paralel -> set port terbuka."""
+    open_ports: set = set()
+    with ThreadPoolExecutor(max_workers=len(_PROBE_PORTS)) as pool:
+        futures = {pool.submit(_port_open, ip, p): p for p in _PROBE_PORTS}
+        for fut in as_completed(futures):
+            if fut.result():
+                open_ports.add(futures[fut])
+    return open_ports
+
+
+def _type_from_ports(open_ports) -> Optional[str]:
+    """Petakan port terbuka ke tipe perangkat (prioritas tinggi->rendah)."""
+    ports = set(open_ports or ())
+    if ports & {9100, 515, 631}:      # JetDirect/IPP/LDP -> Printer
+        return "printer"
+    if 554 in ports:                  # RTSP -> CCTV
+        return "cctv"
+    if ports & {8008, 8009, 7000}:    # Chromecast/AirPlay -> Smart TV
+        return "tv"
+    if ports & {445, 135, 139}:       # SMB/RPC -> Windows PC
+        return "pc"
+    return None
+
+
 def classify_device(
     ip: str,
     hostname: str,
+    vendor: str = "",
     gateway_ip: Optional[str] = None,
     is_private: bool = False,
+    open_ports=None,
 ) -> str:
-    """Klasifikasikan tipe perangkat: router|phone|pc|tv|other."""
+    """Klasifikasikan tipe perangkat multi-signal.
+
+    Urutan sinyal: gateway -> hostname -> port tinggi -> vendor OUI
+    -> port umum -> Private MAC -> other.
+    """
     if gateway_ip and ip == gateway_ip:
         return "router"
+
     h = (hostname or "").lower()
-    if is_private or any(k in h for k in ("android", "iphone", "ipad", "phone", "mobile")):
+    for dtype, keywords in _HOSTNAME_RULES:
+        if any(k in h for k in keywords):
+            return dtype
+
+    # Port dengan sinyal sangat khas dicek sebelum vendor
+    ports = set(open_ports or ())
+    if ports & {9100, 515, 631}:
+        return "printer"
+    if 554 in ports:
+        return "cctv"
+
+    v = (vendor or "").lower()
+    for dtype, keywords in _VENDOR_RULES:
+        if any(k in v for k in keywords):
+            return dtype
+
+    hinted = _type_from_ports(ports)
+    if hinted:
+        return hinted
+
+    if is_private:
         return "phone"
-    if any(k in h for k in ("tv", "samsung", "lg webos", "webos", "bravia", "roku", "fire tv", "android tv")):
-        return "tv"
-    if any(k in h for k in ("desktop", "laptop", "notebook", "pc-", "windows", "thinkpad", "macbook", "imac")):
-        return "pc"
     return "other"
+
+
+def _probe_unclassified(devices: List[Dict], gateway_ip: Optional[str]) -> None:
+    """Probe port TCP untuk perangkat yang masih 'other' (paralel)."""
+    targets = [
+        d for d in devices
+        if d.get("device_type") == "other"
+        and d.get("ip")
+        and d.get("ip") != gateway_ip
+        and d.get("mac") != "00:00:00:00:00:00"
+    ]
+    if not targets:
+        return
+
+    workers = min(24, len(targets))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = {pool.submit(_probe_ports, d["ip"]): d for d in targets}
+        for fut in as_completed(futures):
+            d = futures[fut]
+            try:
+                open_ports = fut.result()
+            except Exception:
+                continue
+            if not open_ports:
+                continue
+            refined = _type_from_ports(open_ports)
+            if refined:
+                logger.debug("Port probe %s -> %s (%s)", d["ip"], refined, sorted(open_ports))
+                d["device_type"] = refined
 
 
 # ---------------------------------------------------------------------
@@ -394,8 +528,18 @@ def enrich_devices(devices: List[Dict], gateway_ip: Optional[str] = None) -> Lis
         d["vendor"] = vendor
         d["is_private_mac"] = private
         d["device_type"] = classify_device(
-            d["ip"], d.get("hostname", ""), gateway_ip=gateway_ip, is_private=private
+            d["ip"],
+            d.get("hostname", ""),
+            vendor=vendor,
+            gateway_ip=gateway_ip,
+            is_private=private,
         )
+
+    # Tahap 2: probing port untuk perangkat yang masih 'other'
+    try:
+        _probe_unclassified(devices, gateway_ip)
+    except Exception as exc:
+        logger.debug("Port probe klasifikasi gagal: %s", exc)
 
     return devices
 

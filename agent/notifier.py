@@ -28,11 +28,17 @@ class Notifier:
         on_devices: Optional[Callable[[], str]] = None,
         on_speedtest: Optional[Callable[[], str]] = None,
         on_scan: Optional[Callable[[], str]] = None,
+        on_unknown: Optional[Callable[[], str]] = None,
+        on_intruder: Optional[Callable[[str], str]] = None,
+        on_ping: Optional[Callable[[str], str]] = None,
     ):
         self._on_status = on_status
         self._on_devices = on_devices
         self._on_speedtest = on_speedtest
         self._on_scan = on_scan
+        self._on_unknown = on_unknown
+        self._on_intruder = on_intruder
+        self._on_ping = on_ping
 
         self._bot: Optional[tg.TelegramBot] = None
         self._lock = threading.Lock()
@@ -97,6 +103,9 @@ class Notifier:
                     on_devices=self._on_devices,
                     on_speedtest=self._on_speedtest,
                     on_scan=self._on_scan,
+                    on_unknown=self._on_unknown,
+                    on_intruder=self._on_intruder,
+                    on_ping=self._on_ping,
                 )
                 try:
                     self._bot.start()
