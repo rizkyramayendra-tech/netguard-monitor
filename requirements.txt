@@ -16,8 +16,11 @@ python-dotenv>=1.0.0
 # ARP Scan & Packet Sniffer (IDS)
 scapy>=2.5.0
 
-# HTTP client (dipakai untuk Bot API Telegram)
+# HTTP client (dipakai untuk Bot API Telegram & speedtest Cloudflare)
 requests>=2.31.0
+
+# Database vendor MAC lengkap (IEEE OUI) - ribuan brand perangkat
+mac-vendor-lookup>=0.1.11
 
 # ---------------------------------------------------------------------
 # OPSIONAL: Speedtest otomatis

@@ -18,6 +18,7 @@ import platform
 import re
 import socket
 import subprocess
+import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
@@ -65,6 +66,51 @@ def detect_subnet() -> str:
 # ---------------------------------------------------------------------
 # Pencarian vendor MAC (OUI lookup)
 # ---------------------------------------------------------------------
+# Database vendor MAC besar (mac-vendor-lookup / IEEE OUI).
+# Diinisialisasi di thread latar belakang agar tidak memblokir startup;
+# sampai siap, fallback ke MANUFDB Scapy & kamus lokal tetap dipakai.
+_MACVENDOR_LOCK = threading.Lock()
+_MACVENDOR_LOOKUP = None  # callable(mac) -> str | None
+_MACVENDOR_READY = False
+
+
+def _init_macvendor_db() -> None:
+    """Unduh/unduh-cache database vendor IEEE secara non-blocking."""
+    global _MACVENDOR_LOOKUP, _MACVENDOR_READY
+
+    def _worker() -> None:
+        global _MACVENDOR_LOOKUP, _MACVENDOR_READY
+        try:
+            import mac_vendor_lookup as mvl  # type: ignore
+
+            lookup = mvl.MacLookup()
+            # Warm-up: picu unduhan & parse database vendor sekali saja
+            try:
+                lookup.lookup("3C:5A:B4:00:00:00")
+            except Exception:
+                pass
+            with _MACVENDOR_LOCK:
+                _MACVENDOR_LOOKUP = lambda mac: _safe_vendor_lookup(lookup, mac)
+                _MACVENDOR_READY = True
+            logger.info("Database vendor MAC (IEEE OUI) siap dimuat.")
+        except Exception as exc:
+            logger.info("mac-vendor-lookup tidak tersedia, pakai fallback: %s", exc)
+
+    threading.Thread(target=_worker, name="netguard-vendor-db", daemon=True).start()
+
+
+def _safe_vendor_lookup(lookup_obj, mac: str) -> Optional[str]:
+    """Panggil lookup vendor dengan penanganan error aman."""
+    try:
+        vendor = lookup_obj.lookup(mac)
+        return str(vendor).strip() if vendor else None
+    except Exception:
+        return None
+
+
+_init_macvendor_db()
+
+
 def _load_manuf_db():
     """Muat database OUI (MANUFDB) bawaan Scapy.
 
@@ -96,6 +142,15 @@ def mac_vendor(mac: str) -> str:
     normalized = mac.upper().replace("-", ":")
     oui_colon = ":".join(normalized.split(":")[:3])  # "AA:BB:CC"
     oui_hex = oui_colon.replace(":", "")             # "AABBCC"
+
+    # Prioritas 1: database IEEE lengkap (mac-vendor-lookup)
+    with _MACVENDOR_LOCK:
+        mvl_lookup = _MACVENDOR_LOOKUP
+    if mvl_lookup is not None:
+        for candidate in (mac, oui_colon, oui_hex):
+            vendor = mvl_lookup(candidate)
+            if vendor:
+                return vendor
 
     if _MANUF is not None:
         for key in (oui_colon, oui_hex, mac.upper()):
@@ -441,6 +496,14 @@ def arp_scan(subnet: Optional[str] = None, timeout: int = 3) -> List[Dict]:
         for dev in devices:
             if dev["ip"] == gw and not dev.get("hostname"):
                 dev["hostname"] = "Router/Gateway"
+
+    # Pastikan MAC host lokal terisi (bisa kosong jika ditemukan via ping sweep)
+    local_ip = _local_ip()
+    for dev in devices:
+        if dev["ip"] == local_ip and dev.get("mac") in ("", "00:00:00:00:00:00"):
+            dev["mac"] = _get_local_mac()
+            if dev["mac"] != "00:00:00:00:00:00":
+                dev["vendor"] = mac_vendor(dev["mac"])
 
     # Perkaya: hostname paralel, Private MAC, klasifikasi tipe perangkat
     try:

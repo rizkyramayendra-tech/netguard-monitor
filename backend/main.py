@@ -13,6 +13,8 @@ atau melalui run.py di root proyek.
 """
 
 import asyncio
+import csv
+import io
 import json
 import logging
 import threading
@@ -23,7 +25,7 @@ from typing import Dict, List, Optional
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -70,6 +72,32 @@ _ws_event_queue: "asyncio.Queue" = None  # diinisialisasi di lifespan
 # Referensi komponen agent
 _telegram: Optional[tg.TelegramBot] = None
 _ids_detector = None
+
+# ---------------------------------------------------------------------
+# Pengaturan Mode Waspada Penyusup (persisten via file JSON)
+# ---------------------------------------------------------------------
+SETTINGS_PATH = config.ROOT_DIR / "netguard_settings.json"
+_intruder_mode: Dict[str, bool] = {"enabled": True}
+
+
+def _load_settings() -> None:
+    """Muat pengaturan dari file JSON (jika ada)."""
+    try:
+        if SETTINGS_PATH.exists():
+            data = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
+            _intruder_mode.update(data)
+    except Exception as exc:
+        logger.warning("Gagal memuat pengaturan: %s", exc)
+
+
+def _save_settings() -> None:
+    """Simpan pengaturan ke file JSON."""
+    try:
+        SETTINGS_PATH.write_text(
+            json.dumps(_intruder_mode, indent=2), encoding="utf-8"
+        )
+    except Exception as exc:
+        logger.warning("Gagal menyimpan pengaturan: %s", exc)
 
 
 # ---------------------------------------------------------------------
@@ -129,6 +157,7 @@ def _snapshot_state() -> Dict:
         "diagnostics": diagnostics,
         "speedtest": speedtest,
         "latency_history": history,
+        "intruder_mode": dict(_intruder_mode),
     }
 
 
@@ -258,6 +287,37 @@ def _save_speedtest(result: Dict) -> int:
         return 0
 
 
+def _notify_new_devices(new_devices: List[Dict]) -> None:
+    """Tangani perangkat asing yang baru terdeteksi.
+
+    Jika Mode Waspada Penyusup aktif -> alert severity 'critical'
+    dengan flag 'intruder' agar frontend menampilkan alarm merah.
+    """
+    if not new_devices:
+        return
+    intruder = _intruder_mode.get("enabled", True)
+    for dev in new_devices:
+        alert = {
+            "kind": "device",
+            "severity": "critical" if intruder else "info",
+            "title": "Perangkat Asing Terdeteksi",
+            "description": (
+                f"Perangkat baru {dev.get('ip')} ({dev.get('mac')}) "
+                f"bergabung ke jaringan. Vendor: {dev.get('vendor', '-')}"
+            ),
+            "attacker_ip": dev.get("ip", ""),
+            "attacker_mac": dev.get("mac", ""),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "extra": {"intruder": intruder},
+        }
+        alert["id"] = _save_alert(alert)
+        _push_ws_event({"type": "alert", "alert": alert})
+        if _telegram and _telegram.enabled:
+            _telegram.alert_security(
+                alert["title"], alert["description"], alert["severity"]
+            )
+
+
 # ---------------------------------------------------------------------
 # Background tasks agent
 # ---------------------------------------------------------------------
@@ -285,22 +345,8 @@ async def scan_loop() -> None:
                 global _devices_cache
                 _devices_cache = merged
 
-            # Kirim alert Telegram untuk perangkat asing baru
-            if _telegram and _telegram.enabled:
-                for dev in new_devices:
-                    _telegram.alert_unknown_device(
-                        dev.get("ip", ""), dev.get("mac", ""), dev.get("vendor", "")
-                    )
-                    _push_ws_event({"type": "alert", "alert": {
-                        "kind": "device",
-                        "severity": "warning",
-                        "title": "Perangkat Asing Terdeteksi",
-                        "description": (
-                            f"Perangkat baru {dev.get('ip')} "
-                            f"({dev.get('mac')}) bergabung ke jaringan."
-                        ),
-                        "timestamp": datetime.now(timezone.utc).isoformat(),
-                    }})
+            # Tangani perangkat asing baru (alarm intruder / Telegram)
+            _notify_new_devices(new_devices)
 
             _push_ws_event(_snapshot_state())
         except asyncio.CancelledError:
@@ -536,6 +582,7 @@ async def lifespan(app: FastAPI):
 
     logger.info("=== NetGuard Monitor memulai ===")
     db_mod.init_db()
+    _load_settings()
     logger.info("Database siap: %s", config.DATABASE_URL)
 
     # Inisialisasi antrian event WebSocket & loop referensi
@@ -595,9 +642,7 @@ async def lifespan(app: FastAPI):
             with _state_lock:
                 global _devices_cache
                 _devices_cache = merged
-            if _telegram and _telegram.enabled:
-                for dev in new_devices:
-                    _telegram.alert_unknown_device(dev.get("ip", ""), dev.get("mac", ""), dev.get("vendor", ""))
+            _notify_new_devices(new_devices)
         except Exception as exc:
             logger.error("Initial scan gagal: %s", exc)
 
@@ -691,10 +736,12 @@ async def api_trigger_scan():
         with _state_lock:
             global _devices_cache
             _devices_cache = merged
-        return {"scanned": len(result.get("all", [])), "new_devices": len(new_devices)}
+        return {"scanned": len(result.get("all", [])), "new_devices": len(new_devices), "_new": new_devices}
 
     try:
         outcome = await loop.run_in_executor(None, _do_scan)
+        new_devs = outcome.pop("_new", [])
+        _notify_new_devices(new_devs)
         _push_ws_event(_snapshot_state())
         return {"ok": True, **outcome}
     except Exception as exc:
@@ -830,6 +877,103 @@ async def api_delete_device(device_id: int):
         return {"ok": True}
     except Exception as exc:
         logger.error("Hapus device gagal: %s", exc)
+        return {"ok": False, "error": str(exc)}
+
+
+# ---------------------------------------------------------------------
+# Mode Waspada Penyusup
+# ---------------------------------------------------------------------
+class IntruderSetting(BaseModel):
+    enabled: bool
+
+
+@app.get("/api/settings/intruder")
+async def api_get_intruder():
+    """Ambil status Mode Waspada Penyusup."""
+    return {"enabled": _intruder_mode.get("enabled", True)}
+
+
+@app.post("/api/settings/intruder")
+async def api_set_intruder(payload: IntruderSetting):
+    """Aktif/nonaktifkan Mode Waspada Penyusup."""
+    _intruder_mode["enabled"] = bool(payload.enabled)
+    _save_settings()
+    return {"ok": True, "enabled": _intruder_mode["enabled"]}
+
+
+# ---------------------------------------------------------------------
+# Ping diagnostik per perangkat
+# ---------------------------------------------------------------------
+@app.post("/api/devices/{device_id}/ping")
+async def api_device_ping(device_id: int):
+    """Ukur latensi live ke perangkat tertentu (cek kualitas sinyal WiFi)."""
+    loop = asyncio.get_event_loop()
+
+    def _do_ping():
+        with db_mod.db_session() as session:
+            dev = session.query(Device).filter(Device.id == device_id).first()
+            if not dev:
+                return None
+            ip = dev.ip
+        result = diag.quick_ping(ip, count=4)
+        return {
+            "ip": ip,
+            "latency_ms": result.latency_ms,
+            "packet_loss": result.packet_loss,
+            "reachable": result.reachable,
+            "error": result.error,
+        }
+
+    try:
+        outcome = await loop.run_in_executor(None, _do_ping)
+        if outcome is None:
+            return {"ok": False, "error": "Perangkat tidak ditemukan"}
+        return {"ok": True, **outcome}
+    except Exception as exc:
+        logger.error("Ping device gagal: %s", exc)
+        return {"ok": False, "error": str(exc)}
+
+
+# ---------------------------------------------------------------------
+# Ekspor CSV daftar perangkat
+# ---------------------------------------------------------------------
+@app.get("/api/devices/export")
+async def api_export_devices():
+    """Unduh laporan CSV seluruh perangkat terdeteksi."""
+    try:
+        with db_mod.db_session() as session:
+            rows = session.query(Device).order_by(Device.ip).all()
+            # Ekstrak data di dalam session (hindari detached instance)
+            records = [
+                (
+                    d.ip,
+                    d.alias or "",
+                    d.hostname or "",
+                    d.vendor or "",
+                    d.mac,
+                    d.status or "",
+                    d.last_seen.isoformat() if d.last_seen else "",
+                )
+                for d in rows
+            ]
+
+        output = io.StringIO()
+        writer = csv.writer(output)
+        writer.writerow(
+            ["IP Address", "Nama/Alias", "Hostname", "Vendor", "MAC Address", "Status", "Terakhir Aktif"]
+        )
+        writer.writerows(records)
+
+        # utf-8-sig agar Excel membaca karakter Indonesia dengan benar
+        return Response(
+            content=output.getvalue().encode("utf-8-sig"),
+            media_type="text/csv; charset=utf-8",
+            headers={
+                "Content-Disposition": "attachment; filename=netguard_devices.csv"
+            },
+        )
+    except Exception as exc:
+        logger.error("Ekspor CSV gagal: %s", exc)
         return {"ok": False, "error": str(exc)}
 
 

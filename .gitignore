@@ -31,6 +31,7 @@ build/
 *.log
 logs/
 netguard_state.json
+netguard_settings.json
 
 # File OS / Editor
 .DS_Store
