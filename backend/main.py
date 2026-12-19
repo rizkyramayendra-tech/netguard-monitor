@@ -1191,6 +1191,32 @@ async def api_device_wol(device_id: int):
 
 
 # ---------------------------------------------------------------------
+# Audit Keamanan Port per-Perangkat
+# ---------------------------------------------------------------------
+@app.post("/api/devices/{device_id}/audit")
+async def api_device_audit(device_id: int):
+    """Audit port keamanan umum pada IP perangkat."""
+    loop = asyncio.get_event_loop()
+
+    def _do_audit():
+        with db_mod.db_session() as session:
+            dev = session.query(Device).filter(Device.id == device_id).first()
+            if not dev:
+                return None, None
+            return dev.ip, dev.mac
+
+    try:
+        ip, _mac = await loop.run_in_executor(None, _do_audit)
+        if ip is None:
+            return {"ok": False, "error": "Perangkat tidak ditemukan"}
+        result = await loop.run_in_executor(None, scanner.audit_device_ports, ip)
+        return result
+    except Exception as exc:
+        logger.error("Audit port gagal: %s", exc)
+        return {"ok": False, "error": str(exc)}
+
+
+# ---------------------------------------------------------------------
 # Interval scan
 # ---------------------------------------------------------------------
 class ScanIntervalSetting(BaseModel):

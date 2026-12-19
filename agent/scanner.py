@@ -736,6 +736,102 @@ def _resolve_hostname(ip: str) -> str:
 
 
 # ---------------------------------------------------------------------
+# Audit Keamanan Port per-Perangkat
+# ---------------------------------------------------------------------
+# Port umum yang diaudit + nama layanannya
+AUDIT_PORTS = {
+    21: "FTP", 22: "SSH", 23: "Telnet", 80: "HTTP",
+    443: "HTTPS", 445: "SMB", 3389: "RDP", 8080: "HTTP Alt",
+}
+_AUDIT_TIMEOUT = 0.6
+
+# Port berisiko tinggi (protokol plaintext / remote access berbahaya)
+_RISKY_PORTS = {21, 23, 3389, 445}
+# Port yang perlu perhatian (remote access / layanan non-standar)
+_ATTENTION_PORTS = {22, 8080}
+
+
+def _tcp_open(ip: str, port: int, timeout: float = _AUDIT_TIMEOUT) -> bool:
+    """Cek satu port TCP terbuka (non-blocking, timeout singkat)."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.settimeout(timeout)
+            return sock.connect_ex((ip, port)) == 0
+    except OSError:
+        return False
+
+
+def audit_device_ports(ip: str) -> Dict:
+    """Audit port keamanan umum pada sebuah IP.
+
+    Mengembalikan dict: ok, ip, open_ports [{port, name}], closed_count,
+    rating ("Aman"|"Perlu Perhatian"|"Berisiko Tinggi"|"Tidak Terjangkau"),
+    advice (Bahasa Indonesia).
+    """
+    if not ip:
+        return {"ok": False, "error": "Alamat IP tidak valid."}
+
+    open_ports: List[int] = []
+    workers = min(16, len(AUDIT_PORTS))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = {pool.submit(_tcp_open, ip, p): p for p in AUDIT_PORTS}
+        for fut in as_completed(futures):
+            port = futures[fut]
+            try:
+                if fut.result():
+                    open_ports.append(port)
+            except Exception:
+                pass
+    open_ports.sort()
+
+    if not open_ports:
+        return {
+            "ok": True,
+            "ip": ip,
+            "open_ports": [],
+            "closed_count": len(AUDIT_PORTS),
+            "rating": "Tidak Terjangkau",
+            "advice": (
+                "Tidak ada port umum yang merespons. Perangkat mungkin "
+                "mati, memblokir probe, atau hanya menjalankan layanan "
+                "non-standar. Coba cek secara manual bila diperlukan."
+            ),
+        }
+
+    open_set = set(open_ports)
+    if open_set & _RISKY_PORTS:
+        rating = "Berisiko Tinggi"
+        advice = (
+            "Port berisiko tinggi terbuka (FTP/Telnet/RDP/SMB). Protokol "
+            "ini rentan terhadap penyadapan & eksploitasi. Nonaktifkan "
+            "layanan yang tidak diperlukan dan gunakan SSH/HTTPS."
+        )
+    elif open_set & _ATTENTION_PORTS or len(open_ports) > 4:
+        rating = "Perlu Perhatian"
+        advice = (
+            "Layanan remote atau port non-standar terbuka. Pastikan "
+            "layanan ini memang diperlukan, lindungi dengan kata sandi "
+            "kuat, dan batasi akses hanya dari jaringan tepercaya."
+        )
+    else:
+        rating = "Aman"
+        advice = (
+            "Hanya port umum yang terbuka (HTTP/HTTPS/dll). Tidak ada "
+            "layanan berisiko terdeteksi. Pertahankan pembaruan firmware "
+            "secara berkala."
+        )
+
+    return {
+        "ok": True,
+        "ip": ip,
+        "open_ports": [{"port": p, "name": AUDIT_PORTS[p]} for p in open_ports],
+        "closed_count": len(AUDIT_PORTS) - len(open_ports),
+        "rating": rating,
+        "advice": advice,
+    }
+
+
+# ---------------------------------------------------------------------
 # Deteksi Gateway
 # ---------------------------------------------------------------------
 def detect_gateway() -> Optional[str]:
