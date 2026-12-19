@@ -31,6 +31,8 @@ class Notifier:
         on_unknown: Optional[Callable[[], str]] = None,
         on_intruder: Optional[Callable[[str], str]] = None,
         on_ping: Optional[Callable[[str], str]] = None,
+        on_history: Optional[Callable[[], str]] = None,
+        on_report: Optional[Callable[[], str]] = None,
     ):
         self._on_status = on_status
         self._on_devices = on_devices
@@ -39,6 +41,8 @@ class Notifier:
         self._on_unknown = on_unknown
         self._on_intruder = on_intruder
         self._on_ping = on_ping
+        self._on_history = on_history
+        self._on_report = on_report
 
         self._bot: Optional[tg.TelegramBot] = None
         self._lock = threading.Lock()
@@ -106,6 +110,8 @@ class Notifier:
                     on_unknown=self._on_unknown,
                     on_intruder=self._on_intruder,
                     on_ping=self._on_ping,
+                    on_history=self._on_history,
+                    on_report=self._on_report,
                 )
                 try:
                     self._bot.start()
@@ -200,4 +206,11 @@ class Notifier:
     def alert_security(self, title: str, description: str, severity: str = "high") -> bool:
         if self.enabled and self._bot:
             return self._bot.alert_security(title, description, severity)
+        return False
+
+    def send_text(self, text: str) -> bool:
+        """Kirim pesan teks bebas ke Telegram (mis. laporan harian)."""
+        if self.enabled and self._bot:
+            return self._bot.send_message(text)
+        logger.info("[Telegram nonaktif] Pesan tidak terkirim: %s", text[:120])
         return False

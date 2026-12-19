@@ -17,8 +17,10 @@ import logging
 import platform
 import re
 import socket
+import struct
 import subprocess
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
@@ -460,6 +462,264 @@ def _probe_unclassified(devices: List[Dict], gateway_ip: Optional[str]) -> None:
 
 
 # ---------------------------------------------------------------------
+# Discovery nama perangkat: SSDP (UPnP) & mDNS
+# ---------------------------------------------------------------------
+_DISCOVERY_CACHE: Dict[str, tuple] = {}   # ip -> (nama, timestamp)
+_DISCOVERY_TTL = 300                      # detik
+_LAST_DISCOVERY = 0.0
+
+# Service mDNS yang umum dipakai perangkat rumah
+_MDNS_SERVICES = [
+    "_googlecast._tcp.local",
+    "_airplay._tcp.local",
+    "_ipp._tcp.local",
+    "_spotify-connect._tcp.local",
+    "_raop._tcp.local",
+    "_smb._tcp.local",
+    "_device-info._tcp.local",
+]
+
+
+def _ssdp_discover(timeout: float = 1.6) -> Dict[str, str]:
+    """Kirim SSDP M-SEARCH, ambil friendlyName dari deskripsi UPnP.
+
+    Return {ip: nama_perangkat} untuk perangkat yang merespons.
+    """
+    result: Dict[str, str] = {}
+    try:
+        msg = (
+            "M-SEARCH * HTTP/1.1\r\n"
+            "HOST: 239.255.255.250:1900\r\n"
+            'MAN: "ssdp:discover"\r\n'
+            "MX: 2\r\n"
+            "ST: ssdp:all\r\n\r\n"
+        ).encode()
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
+        sock.settimeout(timeout)
+        sock.sendto(msg, ("239.255.255.250", 1900))
+
+        responders: Dict[str, str] = {}
+        while True:
+            try:
+                data, addr = sock.recvfrom(4096)
+            except socket.timeout:
+                break
+            text = data.decode("utf-8", errors="replace")
+            headers = {}
+            for line in text.splitlines()[1:]:
+                if ":" in line:
+                    k, v = line.split(":", 1)
+                    headers[k.strip().lower()] = v.strip()
+            loc = headers.get("location", "")
+            ip = addr[0]
+            if loc and ip not in responders:
+                responders[ip] = loc
+        sock.close()
+
+        if not responders:
+            return result
+
+        def _fetch(ip_url):
+            ip, url = ip_url
+            try:
+                import urllib.request
+
+                req = urllib.request.Request(url, headers={"User-Agent": "NetGuard/1.0"})
+                xml = urllib.request.urlopen(req, timeout=1.5).read(65536).decode(
+                    "utf-8", errors="replace"
+                )
+                m = re.search(r"<friendlyName>(.*?)</friendlyName>", xml, re.S | re.I)
+                if m:
+                    return ip, m.group(1).strip()
+            except Exception:
+                pass
+            return ip, ""
+
+        with ThreadPoolExecutor(max_workers=min(16, len(responders))) as pool:
+            for fut in as_completed({pool.submit(_fetch, kv): kv for kv in responders.items()}):
+                try:
+                    ip, name = fut.result()
+                    if name:
+                        result[ip] = name
+                except Exception:
+                    pass
+    except Exception as exc:
+        logger.debug("SSDP discovery gagal: %s", exc)
+    return result
+
+
+def _dns_name(buf: bytes, off: int):
+    """Dekode nama DNS (mendukung compression pointer). Return (nama, offset_baru)."""
+    labels = []
+    jumped = False
+    end = off
+    while off < len(buf):
+        length = buf[off]
+        if length == 0:
+            off += 1
+            if not jumped:
+                end = off
+            break
+        if length & 0xC0 == 0xC0:
+            if off + 1 >= len(buf):
+                break
+            ptr = ((length & 0x3F) << 8) | buf[off + 1]
+            if not jumped:
+                end = off + 2
+            off = ptr
+            jumped = True
+            continue
+        off += 1
+        if off + length > len(buf):
+            break
+        labels.append(buf[off:off + length].decode("utf-8", errors="replace"))
+        off += length
+    return ".".join(labels), end
+
+
+def _mdns_query_packet() -> bytes:
+    """Bangun paket query mDNS PTR untuk semua service kandidat."""
+    tid = 0x4E47  # 'NG'
+    header = (
+        tid.to_bytes(2, "big")
+        + b"\x00\x00"                       # flags: standard query
+        + len(_MDNS_SERVICES).to_bytes(2, "big")
+        + b"\x00\x00\x00\x00\x00\x00"       # an/ns/ar = 0
+    )
+    questions = b""
+    for svc in _MDNS_SERVICES:
+        qname = b"".join(bytes([len(p)]) + p.encode() for p in svc.split(".")) + b"\x00"
+        questions += qname + struct.pack(">HH", 12, 1)  # PTR, IN
+    return header + questions
+
+
+def _parse_mdns_response(data: bytes):
+    """Parse respons mDNS -> (instance_names, {instance_fqdn: ip})."""
+    if len(data) < 12:
+        return [], {}
+    try:
+        _tid, _flags, qd, an, ns, ar = struct.unpack(">HHHHHH", data[:12])
+    except struct.error:
+        return [], {}
+    off = 12
+    # Lewati section pertanyaan
+    for _ in range(qd):
+        _, off = _dns_name(data, off)
+        off += 4
+    instance_ips: Dict[str, str] = {}
+    ptr_instances: List[str] = []
+    for _ in range(an + ns + ar):
+        name, off = _dns_name(data, off)
+        if off + 10 > len(data):
+            break
+        rtype, _rclass, _ttl, rdlen = struct.unpack(">HHIH", data[off:off + 10])
+        off += 10
+        rdata_off = off
+        off += rdlen
+        if rdata_off + rdlen > len(data):
+            break
+        if rtype == 12:  # PTR -> nama instance service
+            inst, _ = _dns_name(data, rdata_off)
+            if inst:
+                ptr_instances.append(inst)
+        elif rtype == 1 and rdlen == 4:  # A -> IP instance
+            ip = ".".join(str(b) for b in data[rdata_off:rdata_off + 4])
+            if name:
+                instance_ips[name] = ip
+    return ptr_instances, instance_ips
+
+
+def _friendly_from_instance(fqdn: str) -> str:
+    """'Nama TV._googlecast._tcp.local' -> 'Nama TV'."""
+    for svc in _MDNS_SERVICES:
+        suffix = "." + svc
+        if fqdn.endswith(suffix):
+            return fqdn[: -len(suffix)].strip()
+    # Fallback: buang 3 label terakhir (_type._tcp.local)
+    parts = fqdn.split(".")
+    if len(parts) > 3:
+        return ".".join(parts[:-3]).strip()
+    return fqdn.strip()
+
+
+def _mdns_discover(timeout: float = 1.8) -> Dict[str, str]:
+    """Query mDNS multicast untuk menemukan nama perangkat.
+
+    Return {ip: nama_perangkat} (mis. "BRAVIA-4K", "Living Room TV").
+    """
+    result: Dict[str, str] = {}
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 255)
+        sock.settimeout(0.5)
+        sock.sendto(_mdns_query_packet(), ("224.0.0.251", 5353))
+
+        instance_ips: Dict[str, str] = {}
+        ptr_instances: List[str] = []
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            try:
+                data, _addr = sock.recvfrom(9000)
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            ptrs, ips = _parse_mdns_response(data)
+            ptr_instances.extend(ptrs)
+            instance_ips.update(ips)
+        sock.close()
+
+        for inst in ptr_instances:
+            ip = instance_ips.get(inst)
+            name = _friendly_from_instance(inst)
+            if ip and name and ip not in result:
+                result[ip] = name
+    except Exception as exc:
+        logger.debug("mDNS discovery gagal: %s", exc)
+    return result
+
+
+def _run_discovery() -> Dict[str, str]:
+    """Jalankan SSDP + mDNS secara paralel -> {ip: nama}."""
+    names: Dict[str, str] = {}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_ssdp = pool.submit(_ssdp_discover)
+        f_mdns = pool.submit(_mdns_discover)
+        for fut in (f_mdns, f_ssdp):  # mDNS prioritas (nama lebih rapi)
+            try:
+                names.update(fut.result())
+            except Exception:
+                pass
+    return names
+
+
+def _apply_discovery_names(devices: List[Dict]) -> None:
+    """Isi hostname kosong memakai hasil SSDP/mDNS (dengan cache TTL)."""
+    global _LAST_DISCOVERY
+    need = [d for d in devices if not d.get("hostname") and d.get("ip")]
+    if not need:
+        return
+
+    now = time.time()
+    stale = (now - _LAST_DISCOVERY) > _DISCOVERY_TTL
+    if stale:
+        try:
+            discovered = _run_discovery()
+            _LAST_DISCOVERY = now
+            for ip, name in discovered.items():
+                if name:
+                    _DISCOVERY_CACHE[ip] = (name, now)
+        except Exception as exc:
+            logger.debug("Discovery nama gagal: %s", exc)
+
+    for d in need:
+        cached = _DISCOVERY_CACHE.get(d["ip"])
+        if cached and (now - cached[1]) < _DISCOVERY_TTL * 2 and not d.get("hostname"):
+            d["hostname"] = cached[0]
+
+
+# ---------------------------------------------------------------------
 # Resolusi hostname paralel (reverse DNS + NetBIOS)
 # ---------------------------------------------------------------------
 def _nbtstat_name(ip: str) -> str:
@@ -518,6 +778,12 @@ def enrich_devices(devices: List[Dict], gateway_ip: Optional[str] = None) -> Lis
                 d["hostname"] = fut.result()
             except Exception:
                 pass
+
+    # Discovery nama via SSDP/mDNS untuk perangkat tanpa hostname
+    try:
+        _apply_discovery_names(devices)
+    except Exception as exc:
+        logger.debug("Apply discovery names gagal: %s", exc)
 
     for d in devices:
         mac = d.get("mac", "")

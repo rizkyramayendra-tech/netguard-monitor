@@ -11,6 +11,8 @@ Fitur:
         /scan                -> picu pemindaian ulang jaringan
         /ping <ip>           -> ping IP tertentu
         /speedtest           -> jalankan pengukuran kecepatan internet
+        /history             -> riwayat keluar/masuk perangkat
+        /report              -> laporan ringkas jaringan saat ini
 
 Bot ini diimplementasikan dengan Bot API Telegram murni (HTTP long
 polling via `requests`) sehingga tidak memerlukan dependensi tambahan
@@ -49,6 +51,8 @@ class TelegramBot:
         on_unknown: Optional[Callable[[], str]] = None,
         on_intruder: Optional[Callable[[str], str]] = None,
         on_ping: Optional[Callable[[str], str]] = None,
+        on_history: Optional[Callable[[], str]] = None,
+        on_report: Optional[Callable[[], str]] = None,
     ):
         self.token = (token if token is not None else config.TELEGRAM_BOT_TOKEN).strip()
         self.chat_id = (chat_id if chat_id is not None else config.TELEGRAM_CHAT_ID).strip()
@@ -61,6 +65,8 @@ class TelegramBot:
         self.on_unknown = on_unknown or (lambda: "Data perangkat tidak tersedia.")
         self.on_intruder = on_intruder or (lambda arg="": "Pengaturan tidak tersedia.")
         self.on_ping = on_ping or (lambda ip: "Ping tidak tersedia.")
+        self.on_history = on_history or (lambda: "Riwayat tidak tersedia.")
+        self.on_report = on_report or (lambda: "Laporan tidak tersedia.")
 
         self._running = False
         self._thread: Optional[threading.Thread] = None
@@ -243,6 +249,8 @@ class TelegramBot:
                 "• /scan - Picu pemindaian ulang jaringan\n"
                 "• /ping <ip> - Ping IP tertentu (contoh: /ping 192.168.18.1)\n"
                 "• /speedtest - Uji kecepatan internet\n"
+                "• /history - Riwayat keluar/masuk perangkat\n"
+                "• /report - Laporan ringkas jaringan saat ini\n"
                 "• /help - Tampilkan bantuan ini",
             )
         elif command == "/status":
@@ -270,6 +278,14 @@ class TelegramBot:
                     target=lambda ip=ip: self._reply(chat_id, self.on_ping(ip)),
                     daemon=True,
                 ).start()
+        elif command == "/history":
+            self._reply(chat_id, self.on_history())
+        elif command == "/report":
+            self._reply(chat_id, "📊 Menyusun laporan ringkas, harap tunggu...")
+            threading.Thread(
+                target=lambda: self._reply(chat_id, self.on_report()),
+                daemon=True,
+            ).start()
         elif command == "/speedtest":
             self._reply(chat_id, "⏳ Menjalankan speedtest, harap tunggu...")
             # Jalankan di thread terpisah agar polling tidak terblokir

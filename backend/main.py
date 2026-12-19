@@ -23,7 +23,7 @@ import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
@@ -40,7 +40,13 @@ from agent import router_control
 from agent import scanner
 from agent import wol
 from backend import database as db_mod
-from backend.database import Alert, Device, PingLog, SpeedTestResult
+from backend.database import (
+    Alert,
+    ConnectionEvent,
+    Device,
+    PingLog,
+    SpeedTestResult,
+)
 
 # ---------------------------------------------------------------------
 # Logging
@@ -97,6 +103,7 @@ DEFAULT_SETTINGS: Dict = {
     "router_api_port": 8728,
     "router_username": "",
     "router_password": "",
+    "daily_report_enabled": False,     # laporan ringkas harian via Telegram
 }
 
 _settings: Dict = dict(DEFAULT_SETTINGS)
@@ -183,6 +190,7 @@ def _snapshot_state() -> Dict:
         "speedtest": speedtest,
         "latency_history": history,
         "intruder_mode": {"enabled": _settings.get("intruder_enabled", True)},
+        "events": _recent_events(20),
         "settings": {
             "telegram_enabled": _settings.get("telegram_enabled", False),
             "telegram_token": _settings.get("telegram_token", ""),
@@ -390,6 +398,79 @@ def _quality_label(latency_ms) -> str:
     return "Lambat"
 
 
+# ---------------------------------------------------------------------
+# Riwayat koneksi perangkat (join/leave)
+# ---------------------------------------------------------------------
+def _save_connection_event(mac: str, ip: str, hostname: str, event_type: str) -> None:
+    """Simpan satu event join/leave ke database."""
+    try:
+        with db_mod.db_session() as session:
+            session.add(
+                ConnectionEvent(
+                    mac=mac or "",
+                    ip=ip or "",
+                    hostname=hostname or "",
+                    event_type=event_type,
+                )
+            )
+    except Exception as exc:
+        logger.debug("Gagal simpan connection event: %s", exc)
+
+
+def _recent_events(limit: int = 30) -> List[Dict]:
+    """Ambil event join/leave terbaru dari DB."""
+    try:
+        with db_mod.db_session() as session:
+            rows = (
+                session.query(ConnectionEvent)
+                .order_by(ConnectionEvent.id.desc())
+                .limit(limit)
+                .all()
+            )
+            return [r.to_dict() for r in rows]
+    except Exception as exc:
+        logger.debug("Gagal membaca events: %s", exc)
+        return []
+
+
+def _record_connection_events(previous: List[Dict], current: List[Dict]) -> None:
+    """Deteksi transisi online/offline lalu simpan event join/leave.
+
+    Dipanggil setiap siklus scan dengan daftar device sebelum & sesudah.
+    Scan pertama (previous kosong) dianggap baseline — tidak dicatat.
+    """
+    if not previous:
+        return
+    prev_online = {
+        (d.get("mac") or d.get("ip") or "").upper(): d
+        for d in previous
+        if d.get("is_online")
+    }
+    cur_online = {
+        (d.get("mac") or d.get("ip") or "").upper(): d
+        for d in current
+        if d.get("is_online")
+    }
+
+    # Bergabung: online sekarang, tidak online sebelumnya
+    for key, d in cur_online.items():
+        if key not in prev_online:
+            _save_connection_event(
+                d.get("mac", ""), d.get("ip", ""),
+                d.get("alias") or d.get("hostname") or "", "join",
+            )
+            logger.info("Event JOIN: %s (%s)", d.get("ip"), d.get("hostname"))
+
+    # Terputus: online sebelumnya, tidak online sekarang
+    for key, d in prev_online.items():
+        if key not in cur_online:
+            _save_connection_event(
+                d.get("mac", ""), d.get("ip", ""),
+                d.get("alias") or d.get("hostname") or "", "leave",
+            )
+            logger.info("Event LEAVE: %s (%s)", d.get("ip"), d.get("hostname"))
+
+
 def _measure_device_latencies(devices: List[Dict]) -> None:
     """Ukur latency live tiap perangkat online (ping 1x, paralel)."""
     targets = [d for d in devices if d.get("is_online") and d.get("ip")]
@@ -453,7 +534,9 @@ def _perform_scan() -> List[Dict]:
     _measure_device_latencies(merged)
     with _state_lock:
         global _devices_cache
+        prev_devices = list(_devices_cache)
         _devices_cache = merged
+    _record_connection_events(prev_devices, merged)
     _notify_new_devices(new_devices)
     return merged
 
@@ -486,7 +569,9 @@ async def scan_loop() -> None:
             await loop.run_in_executor(None, _measure_device_latencies, merged)
             with _state_lock:
                 global _devices_cache
+                prev_devices = list(_devices_cache)
                 _devices_cache = merged
+            await loop.run_in_executor(None, _record_connection_events, prev_devices, merged)
 
             # Tangani perangkat asing baru (alarm intruder / Telegram)
             _notify_new_devices(new_devices)
@@ -797,6 +882,121 @@ def _tg_ping_text(ip: str) -> str:
     )
 
 
+def _tg_history_text() -> str:
+    """Riwayat join/leave perangkat untuk /history."""
+    events = _recent_events(15)
+    if not events:
+        return "📋 <b>Riwayat Koneksi</b>\n\nBelum ada catatan keluar/masuk perangkat."
+
+    lines = ["📋 <b>Riwayat Keluar-Masuk Perangkat</b>\n"]
+    for e in events:
+        when = ""
+        try:
+            when = datetime.fromisoformat(e["timestamp"]).astimezone().strftime("%d/%m %H:%M")
+        except Exception:
+            when = e.get("timestamp", "")[:16]
+        name = e.get("hostname") or e.get("ip") or "Perangkat"
+        icon = "🟢" if e.get("event_type") == "join" else "⚫"
+        label = "Bergabung" if e.get("event_type") == "join" else "Terputus"
+        lines.append(f"{icon} <b>{label}</b> — {name} (<code>{e.get('ip','')}</code>)\n   🕐 {when}")
+    return "\n".join(lines)
+
+
+def _daily_report_text() -> str:
+    """Susun laporan ringkas harian jaringan (untuk /report & scheduler)."""
+    with _state_lock:
+        devices = list(_devices_cache)
+        diag_data = dict(_diagnostics_cache)
+        speedtest = dict(_speedtest_cache)
+
+    online = [d for d in devices if d.get("is_online")]
+    unknown = [d for d in devices if d.get("status") == "Perangkat Asing"]
+    by_type: Dict[str, int] = {}
+    for d in online:
+        t = d.get("device_type") or "other"
+        by_type[t] = by_type.get(t, 0) + 1
+
+    # Event join/leave 24 jam terakhir
+    day_ago = datetime.now(timezone.utc).timestamp() - 86400
+    recent = _recent_events(100)
+    joins = leaves = 0
+    for e in recent:
+        try:
+            ts = datetime.fromisoformat(e["timestamp"]).timestamp()
+        except Exception:
+            continue
+        if ts >= day_ago:
+            if e.get("event_type") == "join":
+                joins += 1
+            else:
+                leaves += 1
+
+    # Rata-rata latency target internet
+    latencies = []
+    for t in diag_data.get("targets", {}).values():
+        if t.get("reachable") and t.get("latency_ms") is not None:
+            latencies.append(t["latency_ms"])
+    avg_lat = sum(latencies) / len(latencies) if latencies else None
+
+    lines = ["📊 <b>Laporan Ringkas Harian NetGuard</b>\n"]
+    lines.append(f"📅 {datetime.now().strftime('%d %B %Y')}\n")
+    lines.append(f"• Perangkat online: <b>{len(online)}</b> dari {len(devices)} tercatat")
+    lines.append(f"• Perangkat asing: <b>{len(unknown)}</b>")
+    lines.append(f"• Perangkat join/leave 24 jam: <b>{joins}</b> / <b>{leaves}</b>")
+    if by_type:
+        comp = ", ".join(f"{_TYPE_LABELS.get(k, k)}: {v}" for k, v in sorted(by_type.items(), key=lambda x: -x[1]))
+        lines.append(f"• Komposisi: {comp}")
+    lines.append(f"• Diagnosis jaringan: <b>{diag_data.get('root_cause', '-')}</b>")
+    if avg_lat is not None:
+        lines.append(f"• Rata-rata latency internet: <b>{avg_lat:.0f} ms</b>")
+    if speedtest.get("download_mbps"):
+        lines.append(
+            f"• Speedtest terakhir: ⬇ {speedtest['download_mbps']:.1f} Mbps / "
+            f"⬆ {speedtest.get('upload_mbps') or 0:.1f} Mbps"
+        )
+    lines.append("\n_Generated by NetGuard Monitor_")
+    return "\n".join(lines)
+
+
+def _tg_report_text() -> str:
+    """Jawaban /report: kirim laporan ringkas saat ini."""
+    try:
+        return _daily_report_text()
+    except Exception as exc:
+        logger.error("Report via Telegram gagal: %s", exc)
+        return f"❌ Gagal menyusun laporan: {exc}"
+
+
+async def daily_report_loop() -> None:
+    """Kirim laporan ringkas harian pukul 21:00 WIB (14:00 UTC)."""
+    last_sent_date = ""
+    while True:
+        try:
+            now = datetime.now(timezone.utc)
+            # Target: 14:00 UTC = 21:00 WIB
+            target = now.replace(hour=14, minute=0, second=0, microsecond=0)
+            if now >= target:
+                target += timedelta(days=1)
+            await asyncio.sleep((target - now).total_seconds())
+
+            if not _settings.get("daily_report_enabled", False):
+                continue
+            today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+            if today == last_sent_date:
+                continue
+            if _notifier and _notifier.enabled:
+                await asyncio.get_event_loop().run_in_executor(
+                    None, _notifier.send_text, _daily_report_text()
+                )
+                last_sent_date = today
+                logger.info("Laporan harian terkirim ke Telegram.")
+        except asyncio.CancelledError:
+            break
+        except Exception as exc:
+            logger.error("daily_report_loop error: %s", exc)
+            await asyncio.sleep(300)
+
+
 # ---------------------------------------------------------------------
 # Background broadcaster
 # ---------------------------------------------------------------------
@@ -877,6 +1077,8 @@ async def lifespan(app: FastAPI):
         on_unknown=_tg_unknown_text,
         on_intruder=_tg_intruder_text,
         on_ping=_tg_ping_text,
+        on_history=_tg_history_text,
+        on_report=_tg_report_text,
     )
     # Terapkan kredensial dari file .env (fallback) lalu file settings
     _notifier.apply_settings(
@@ -892,6 +1094,7 @@ async def lifespan(app: FastAPI):
         asyncio.create_task(diagnostics_loop(), name="diagnostics_loop"),
         asyncio.create_task(broadcast_loop(), name="broadcast_loop"),
         asyncio.create_task(ws_event_loop(), name="ws_event_loop"),
+        asyncio.create_task(daily_report_loop(), name="daily_report_loop"),
     ]
 
     # Trigger scan awal segera (tanpa menunggu interval)
@@ -954,6 +1157,14 @@ async def api_devices():
     """Daftar perangkat yang terhubung."""
     with _state_lock:
         return {"devices": list(_devices_cache), "count": len(_devices_cache)}
+
+
+@app.get("/api/events")
+async def api_events(limit: int = 50):
+    """Riwayat perangkat bergabung/terputus dari jaringan."""
+    loop = asyncio.get_event_loop()
+    events = await loop.run_in_executor(None, _recent_events, min(limit, 200))
+    return {"events": events}
 
 
 @app.get("/api/alerts")
@@ -1149,6 +1360,7 @@ class TelegramSetting(BaseModel):
     token: str = ""
     chat_id: str = ""
     enabled: bool = False
+    daily_report: bool = False
 
 
 @app.get("/api/settings")
@@ -1170,6 +1382,7 @@ async def api_get_settings():
         "router_username": _settings.get("router_username", ""),
         "router_password": _settings.get("router_password", ""),
         "mikrotik_configured": router_control.mikrotik_configured(_settings),
+        "daily_report_enabled": _settings.get("daily_report_enabled", False),
     }
 
 
@@ -1190,6 +1403,7 @@ async def api_set_telegram(payload: TelegramSetting):
         _settings["telegram_token"] = payload.token.strip()
         _settings["telegram_chat_id"] = payload.chat_id.strip()
         _settings["telegram_enabled"] = bool(payload.enabled)
+        _settings["daily_report_enabled"] = bool(payload.daily_report)
         _save_settings()
         if _notifier:
             _notifier.apply_settings(

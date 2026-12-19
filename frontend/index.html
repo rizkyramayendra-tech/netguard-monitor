@@ -202,7 +202,7 @@
           </svg>
         </div>
         <div>
-          <h1 class="text-lg font-bold leading-tight">NetGuard Monitor <span class="text-xs align-middle px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400">v9.0</span></h1>
+          <h1 class="text-lg font-bold leading-tight">NetGuard Monitor <span class="text-xs align-middle px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400">v10.0</span></h1>
           <p class="text-xs text-slate-400">Dasbor Keamanan &amp; Diagnostik Jaringan</p>
         </div>
       </div>
@@ -456,11 +456,17 @@
         </div>
       </div>
 
-      <!-- Log Keamanan -->
+      <!-- Log Keamanan + Riwayat -->
       <div class="rounded-xl border border-slate-800 bg-slate-900 p-5">
-        <div class="flex items-center justify-between mb-4">
-          <h2 class="text-sm font-semibold text-slate-300 uppercase tracking-wide">Log Keamanan &amp; Peringatan</h2>
-          <div class="flex gap-2">
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <!-- Tab switcher -->
+          <div class="flex rounded-lg border border-slate-700/70 bg-slate-800/50 p-0.5">
+            <button onclick="switchLogTab('alerts')" id="tab-alerts"
+              class="px-3 py-1.5 rounded-md text-xs font-semibold transition bg-emerald-500/20 text-emerald-300">Log Keamanan</button>
+            <button onclick="switchLogTab('events')" id="tab-events"
+              class="px-3 py-1.5 rounded-md text-xs font-semibold transition text-slate-400 hover:text-slate-200">Riwayat Keluar-Masuk</button>
+          </div>
+          <div id="log-actions-alerts" class="flex gap-2">
             <button onclick="clearTestAlerts()"
               class="text-xs px-3 py-1.5 rounded-lg bg-slate-700/50 border border-slate-600/50 text-slate-300 hover:bg-slate-700 transition">
               🧹 Bersihkan Log
@@ -471,14 +477,21 @@
             </button>
           </div>
         </div>
-        <div id="alert-log" class="space-y-2 max-h-[24rem] overflow-y-auto pr-1">
-          <p class="text-sm text-slate-500 py-6 text-center">Belum ada peringatan. Sistem IDS aktif memantau ARP spoofing &amp; SYN flood.</p>
+        <div id="panel-alerts">
+          <div id="alert-log" class="space-y-2 max-h-[24rem] overflow-y-auto pr-1">
+            <p class="text-sm text-slate-500 py-6 text-center">Belum ada peringatan. Sistem IDS aktif memantau ARP spoofing &amp; SYN flood.</p>
+          </div>
+        </div>
+        <div id="panel-events" class="hidden">
+          <div id="events-log" class="space-y-2 max-h-[24rem] overflow-y-auto pr-1">
+            <p class="text-sm text-slate-500 py-6 text-center">Belum ada riwayat koneksi.</p>
+          </div>
         </div>
       </div>
     </section>
 
     <footer class="text-center text-xs text-slate-600 pb-6 space-y-1">
-      <p>NetGuard Monitor v9.0 • <span class="text-slate-500">Dikembangkan oleh <span class="font-semibold text-slate-400">Rizky Rama Yendra</span></span></p>
+      <p>NetGuard Monitor v10.0 • <span class="text-slate-500">Dikembangkan oleh <span class="font-semibold text-slate-400">Rizky Rama Yendra</span></span></p>
       <p class="text-slate-700">Agent + Backend + Frontend terpadu • Data tersimpan lokal di SQLite</p>
     </footer>
   </main>
@@ -507,6 +520,10 @@
         <label class="flex items-center gap-3 cursor-pointer">
           <input id="tg-enabled" type="checkbox" class="w-4 h-4 accent-sky-500" />
           <span class="text-sm text-slate-300">Aktifkan notifikasi Telegram</span>
+        </label>
+        <label class="flex items-center gap-3 cursor-pointer">
+          <input id="tg-daily" type="checkbox" class="w-4 h-4 accent-emerald-500" />
+          <span class="text-sm text-slate-300">Kirim Laporan Ringkas Harian <span class="text-slate-500 text-xs">(21:00 WIB)</span></span>
         </label>
 
         <div id="tg-test-result" class="hidden text-xs rounded-lg px-3 py-2"></div>
@@ -648,7 +665,7 @@
         <svg class="w-8 h-8 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75 11.25 15 15 9.75m-3-7.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285Z"/></svg>
       </div>
       <h3 class="text-lg font-bold text-slate-100">NetGuard Monitor</h3>
-      <p class="text-xs text-emerald-400 font-semibold mt-0.5">v9.0 — Enterprise Command Center</p>
+      <p class="text-xs text-emerald-400 font-semibold mt-0.5">v10.0 — Enterprise Command Center</p>
       <p class="text-sm text-slate-400 mt-3 leading-relaxed">
         Aplikasi pemantauan keamanan &amp; diagnostik jaringan all-in-one:
         deteksi perangkat, ping router/ISP, IDS ARP spoofing &amp; SYN flood,
@@ -751,6 +768,7 @@
     renderDevices(devicesCache);
     renderDeviceComposition(devicesCache);
     renderTopology(devicesCache);
+    renderEvents(state.events || []);
     renderSpeedtest(state.speedtest || {});
     syncIntruderToggle(state.intruder_mode);
   }
@@ -1408,6 +1426,46 @@
   }
 
   // ======================================================================
+  // Tab Log Keamanan / Riwayat Keluar-Masuk
+  // ======================================================================
+  function switchLogTab(tab) {
+    const isAlerts = tab === 'alerts';
+    document.getElementById('panel-alerts').classList.toggle('hidden', !isAlerts);
+    document.getElementById('panel-events').classList.toggle('hidden', isAlerts);
+    document.getElementById('tab-alerts').className =
+      'px-3 py-1.5 rounded-md text-xs font-semibold transition ' +
+      (isAlerts ? 'bg-emerald-500/20 text-emerald-300' : 'text-slate-400 hover:text-slate-200');
+    document.getElementById('tab-events').className =
+      'px-3 py-1.5 rounded-md text-xs font-semibold transition ' +
+      (!isAlerts ? 'bg-sky-500/20 text-sky-300' : 'text-slate-400 hover:text-slate-200');
+    document.getElementById('log-actions-alerts').style.display = isAlerts ? 'flex' : 'none';
+  }
+
+  function renderEvents(events) {
+    const log = document.getElementById('events-log');
+    if (!events || !events.length) {
+      if (!log.dataset.loaded) {
+        log.innerHTML = '<p class="text-sm text-slate-500 py-6 text-center">Belum ada riwayat koneksi.</p>';
+      }
+      return;
+    }
+    log.dataset.loaded = '1';
+    log.innerHTML = events.map(e => {
+      const join = e.event_type === 'join';
+      const when = e.timestamp ? new Date(e.timestamp).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' }) : '';
+      const name = e.hostname || e.ip || 'Perangkat';
+      return `<div class="fade-in flex items-start gap-2.5 rounded-lg border px-3 py-2 text-sm ${join ? 'border-emerald-500/30 bg-emerald-500/5' : 'border-slate-700/60 bg-slate-800/40'}">
+        <span class="mt-0.5">${join ? '🟢' : '⚫'}</span>
+        <div class="flex-1 min-w-0">
+          <p class="text-xs font-semibold ${join ? 'text-emerald-400' : 'text-slate-400'}">${join ? 'Bergabung ke WiFi' : 'Terputus dari WiFi'}</p>
+          <p class="text-xs text-slate-300 truncate">${esc(name)} <span class="font-mono text-slate-500">${esc(e.ip || '')}</span></p>
+        </div>
+        <span class="text-[10px] text-slate-500 font-mono whitespace-nowrap">${esc(when)}</span>
+      </div>`;
+    }).join('');
+  }
+
+  // ======================================================================
   // Log peringatan
   // ======================================================================
   const severityStyle = {
@@ -1751,6 +1809,7 @@
       document.getElementById('tg-token').value = s.telegram_token || '';
       document.getElementById('tg-chatid').value = s.telegram_chat_id || '';
       document.getElementById('tg-enabled').checked = !!s.telegram_enabled;
+      document.getElementById('tg-daily').checked = !!s.daily_report_enabled;
     } catch (e) { console.warn('Gagal memuat pengaturan', e); }
   }
 
@@ -1772,6 +1831,7 @@
           token: document.getElementById('tg-token').value,
           chat_id: document.getElementById('tg-chatid').value,
           enabled: document.getElementById('tg-enabled').checked,
+          daily_report: document.getElementById('tg-daily').checked,
         }),
       });
       const data = await res.json();

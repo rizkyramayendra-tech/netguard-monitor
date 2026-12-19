@@ -123,6 +123,33 @@ class PingLog(Base):
         }
 
 
+class ConnectionEvent(Base):
+    """Riwayat perangkat bergabung/terputus dari jaringan."""
+
+    __tablename__ = "connection_events"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    mac = Column(String(17), default="", index=True)
+    ip = Column(String(45), default="")
+    hostname = Column(String(255), default="")
+    event_type = Column(String(10), default="join", index=True)  # join | leave
+    created_at = Column(DateTime, default=_utcnow, index=True)
+
+    def to_dict(self) -> Dict:
+        return {
+            "id": self.id,
+            "mac": self.mac or "",
+            "ip": self.ip or "",
+            "hostname": self.hostname or "",
+            "event_type": self.event_type or "join",
+            "timestamp": (
+                (self.created_at if self.created_at.tzinfo else
+                 self.created_at.replace(tzinfo=timezone.utc)).isoformat()
+                if self.created_at else ""
+            ),
+        }
+
+
 class SpeedTestResult(Base):
     """Hasil pengukuran kecepatan internet."""
 
