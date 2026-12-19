@@ -129,6 +129,33 @@
     .btn-action:active { transform: scale(.97); }
     button { transition: transform .12s ease, background-color .2s ease, color .15s ease, border-color .2s ease, box-shadow .2s ease; }
 
+    /* ===== v12: Enterprise Glass & Micro-Interaction ===== */
+    header {
+      background: rgba(11, 17, 32, .78) !important;
+      backdrop-filter: blur(16px) saturate(140%);
+      -webkit-backdrop-filter: blur(16px) saturate(140%);
+    }
+    html.light header { background: rgba(255,255,255,.82) !important; }
+    /* Kartu panel: elevasi halus + glow border saat hover */
+    main .rounded-xl.border {
+      transition: border-color .25s ease, box-shadow .25s ease, transform .25s ease;
+    }
+    main .rounded-xl.border:hover {
+      border-color: rgba(52, 211, 153, .28);
+      box-shadow: 0 6px 24px -10px rgba(52, 211, 153, .18);
+    }
+    html.light main .rounded-xl.border:hover {
+      box-shadow: 0 6px 20px -10px rgba(15, 23, 42, .15);
+    }
+    /* Modal: kaca buram lebih dalam */
+    #telegram-modal > div, #router-modal > div, #block-modal > div,
+    #audit-modal > div, #about-modal > div, #type-popover {
+      backdrop-filter: blur(20px) saturate(150%);
+      -webkit-backdrop-filter: blur(20px) saturate(150%);
+    }
+    /* Badge monitor pulse */
+    #monitor-badge { transition: all .3s ease; }
+
     /* Kontras Light Mode yang lebih tajam untuk teks sekunder */
     html.light .text-slate-500 { color: #475569 !important; }
     html.light .text-slate-600 { color: #334155 !important; }
@@ -223,7 +250,7 @@
           </svg>
         </div>
         <div>
-          <h1 class="text-lg font-bold leading-tight">NetGuard Monitor <span class="text-xs align-middle px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400">v11.0</span></h1>
+          <h1 class="text-lg font-bold leading-tight">NetGuard Monitor <span class="text-xs align-middle px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400">v12.0</span></h1>
           <p class="text-xs text-slate-400">Dasbor Keamanan &amp; Diagnostik Jaringan</p>
         </div>
       </div>
@@ -247,6 +274,7 @@
           <svg id="icon-sun" class="w-4 h-4 text-amber-400 hidden" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 3v2.25m6.364.386-1.591 1.591M21 12h-2.25m-.386 6.364-1.591-1.591M12 18.75V21m-4.773-4.227-1.591 1.591M5.25 12H3m4.227-4.773L5.636 5.636M15.75 12a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0Z"/></svg>
           <svg id="icon-moon" class="w-4 h-4 text-sky-300" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21.752 15.002A9.718 9.718 0 0 1 18 15.75c-5.385 0-9.75-4.365-9.75-9.75 0-1.33.266-2.597.748-3.752A9.753 9.753 0 0 0 3 11.25C3 16.635 7.365 21 12.75 21a9.753 9.753 0 0 0 9.002-5.998Z"/></svg>
         </button>
+        <span id="monitor-badge" class="text-xs px-2 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">📡 Pemantauan Aktif</span>
         <span id="ws-status" class="text-xs px-2 py-1 rounded-full bg-slate-800 text-slate-400">Menghubungkan...</span>
         <span id="clock" class="text-xs text-slate-400 font-mono hidden sm:inline"></span>
       </div>
@@ -417,6 +445,20 @@
           </select>
           <p class="text-[11px] text-slate-500 mt-1.5">Frekuensi pemindaian ulang jaringan otomatis.</p>
         </div>
+
+        <div class="border-t border-slate-800 pt-4 space-y-2">
+          <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wide">Mode Hemat Daya</label>
+          <button id="btn-monitor" onclick="toggleMonitoring()"
+            class="w-full py-2 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 hover:bg-amber-500/25 text-sm font-semibold transition">
+            ⏸ Jeda Pemindaian
+          </button>
+          <p class="text-[11px] text-slate-500">Pause scan &amp; diagnostik — bot Telegram tetap aktif.</p>
+          <button onclick="runCleanup(this)"
+            class="w-full py-2 rounded-lg bg-slate-700/60 border border-slate-600/50 text-slate-200 hover:bg-slate-700 text-sm font-semibold transition">
+            🧹 Bersihkan Cache
+          </button>
+          <p id="cleanup-result" class="text-[11px] text-emerald-400 hidden"></p>
+        </div>
       </div>
     </section>
 
@@ -531,7 +573,7 @@
     </section>
 
     <footer class="text-center text-xs text-slate-600 pb-6 space-y-1">
-      <p>NetGuard Monitor v11.0 • <span class="text-slate-500">Dikembangkan oleh <span class="font-semibold text-slate-400">Rizky Rama Yendra</span></span></p>
+      <p>NetGuard Monitor v12.0 • <span class="text-slate-500">Dikembangkan oleh <span class="font-semibold text-slate-400">Rizky Rama Yendra</span></span></p>
       <p class="text-slate-700">Agent + Backend + Frontend terpadu • Data tersimpan lokal di SQLite</p>
     </footer>
   </main>
@@ -708,7 +750,7 @@
         <svg class="w-8 h-8 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75 11.25 15 15 9.75m-3-7.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285Z"/></svg>
       </div>
       <h3 class="text-lg font-bold text-slate-100">NetGuard Monitor</h3>
-      <p class="text-xs text-emerald-400 font-semibold mt-0.5">v11.0 — Enterprise Command Center</p>
+      <p class="text-xs text-emerald-400 font-semibold mt-0.5">v12.0 — Enterprise Command Center</p>
       <p class="text-sm text-slate-400 mt-3 leading-relaxed">
         Aplikasi pemantauan keamanan &amp; diagnostik jaringan all-in-one:
         deteksi perangkat, ping router/ISP, IDS ARP spoofing &amp; SYN flood,
@@ -818,6 +860,7 @@
     renderHealth(state.health);
     renderSpeedHistory(state.speedtest_history || []);
     syncIntruderToggle(state.intruder_mode);
+    syncMonitorBadge(state.monitoring);
   }
 
   // ======================================================================
@@ -827,6 +870,78 @@
     const el = document.getElementById('intruder-toggle');
     if (el && mode && typeof mode.enabled === 'boolean' && el.checked !== mode.enabled) {
       el.checked = mode.enabled;
+    }
+  }
+
+  // ======================================================================
+  // Status Pemantauan (Hemat Daya) & Cleanup
+  // ======================================================================
+  let monitoringEnabled = true;
+
+  function syncMonitorBadge(mon) {
+    const badge = document.getElementById('monitor-badge');
+    const btn = document.getElementById('btn-monitor');
+    monitoringEnabled = !mon || mon.enabled !== false;
+    if (monitoringEnabled) {
+      badge.className = 'text-xs px-2 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold';
+      badge.innerHTML = '📡 Pemantauan Aktif';
+      if (btn) { btn.innerHTML = '⏸ Jeda Pemindaian'; btn.className = 'w-full py-2 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 hover:bg-amber-500/25 text-sm font-semibold transition'; }
+    } else {
+      badge.className = 'text-xs px-2 py-1 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 font-semibold';
+      badge.innerHTML = '⏸ Dijeda (Hemat Daya)';
+      if (btn) { btn.innerHTML = '▶ Lanjutkan Pemindaian'; btn.className = 'w-full py-2 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/25 text-sm font-semibold transition'; }
+    }
+  }
+
+  async function toggleMonitoring() {
+    const next = !monitoringEnabled;
+    try {
+      await fetch('/api/system/monitor', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: next }),
+      });
+    } catch (e) { console.warn('Gagal mengubah mode monitor', e); }
+  }
+
+  async function runCleanup(btn) {
+    const out = document.getElementById('cleanup-result');
+    if (btn) { btn.disabled = true; btn.textContent = '🧹 Membersihkan...'; }
+    try {
+      const res = await fetch('/api/system/cleanup', { method: 'POST' });
+      const d = await res.json();
+      const total = (d.ping_pruned || 0) + (d.events_pruned || 0) + (d.alerts_pruned || 0);
+      out.textContent = `✅ Cache dibersihkan: ${total} baris lama dihapus${d.vacuumed ? ', database dioptimalkan' : ''} (${d.db_size_mb ?? '--'} MB).`;
+      out.classList.remove('hidden');
+      out.classList.remove('text-red-400');
+      out.classList.add('text-emerald-400');
+    } catch (e) {
+      out.textContent = '❌ Gagal membersihkan cache.';
+      out.classList.remove('hidden');
+      out.classList.add('text-red-400');
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = '🧹 Bersihkan Cache'; }
+      setTimeout(() => out.classList.add('hidden'), 8000);
+    }
+  }
+
+  async function unblockDevice(id, btn) {
+    const dev = devicesCache.find(d => d.id === id);
+    if (dev && !confirm(`Buka blokir untuk ${dev.ip || ''}? Perangkat akan kembali mendapat akses internet.`)) return;
+    if (btn) { btn.disabled = true; btn.textContent = '🔓 Membuka...'; }
+    try {
+      const res = await fetch(`/api/devices/${id}/unblock`, { method: 'POST' });
+      const data = await res.json();
+      const out = document.getElementById('ping-' + id);
+      if (out) {
+        out.textContent = data.ok ? 'Blokir dibuka ✓' : (data.error || data.message || 'Gagal');
+        setTimeout(() => { out.textContent = ''; }, 6000);
+      }
+      if (!data.ok && data.error) alert('Gagal: ' + data.error);
+    } catch (e) {
+      alert('Koneksi ke server gagal.');
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = '🔓 Buka Blokir'; }
     }
   }
 
@@ -1155,13 +1270,17 @@
   }
 
   function statusBadge(d) {
+    let badge = '';
+    if (d.is_blocked) {
+      badge += '<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-red-600/90 text-white border border-red-400/50 whitespace-nowrap">🚫 Diblokir</span> ';
+    }
     if (d.status === 'Perangkat Utama (Server)') {
-      return '<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-violet-500/15 text-violet-300 border border-violet-500/30 whitespace-nowrap">🖥 Server Ini</span>';
+      return badge + '<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-violet-500/15 text-violet-300 border border-violet-500/30 whitespace-nowrap">🖥 Server Ini</span>';
     }
     const isAsing = d.status === 'Perangkat Asing';
-    return isAsing
+    return badge + (isAsing
       ? '<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-red-500/15 text-red-400 border border-red-500/30 whitespace-nowrap">Perangkat Asing</span>'
-      : '<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 whitespace-nowrap">Dikenal</span>';
+      : '<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 whitespace-nowrap">Dikenal</span>');
   }
 
   function qualityBadge(d) {
@@ -1192,6 +1311,7 @@
       <div class="text-xs font-medium text-slate-200 truncate">${esc(displayName || d.vendor || 'Perangkat')}</div>
       ${d.alias && d.hostname ? `<div class="text-[10px] text-slate-500 truncate">host: ${esc(d.hostname)}</div>` : ''}
       <div class="text-[10px] text-slate-500 truncate">${esc(d.vendor || '')}</div>
+      ${d.os_hint ? `<div class="text-[10px] text-sky-400/90 truncate">${esc(d.os_hint)}</div>` : ''}
       <div class="text-[10px] text-slate-500 font-mono truncate">${esc(d.mac || '')}</div>
       <input class="alias-input w-full text-[11px] text-slate-300 mt-1 px-1 py-0.5 rounded"
              placeholder="Beri nama..." value="${esc(d.alias || '')}"
@@ -1206,7 +1326,11 @@
     return `<button onclick="pingDevice(${d.id}, this)" class="text-[11px] px-2 py-1 rounded bg-violet-500/15 border border-violet-500/30 text-violet-300 hover:bg-violet-500/25 transition whitespace-nowrap">📶 Ping</button>
       <button onclick="wolDevice(${d.id}, this)" class="text-[11px] px-2 py-1 rounded bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 hover:bg-indigo-500/25 transition whitespace-nowrap">🌙 Bangunkan</button>
       <button onclick="auditDevice(${d.id}, this)" class="text-[11px] px-2 py-1 rounded bg-teal-500/15 border border-teal-500/30 text-teal-300 hover:bg-teal-500/25 transition whitespace-nowrap">🔍 Audit</button>
-      ${d.device_type !== 'router' ? `<button onclick="blockDevice(${d.id}, this)" class="text-[11px] px-2 py-1 rounded bg-red-500/15 border border-red-500/30 text-red-300 hover:bg-red-500/25 transition whitespace-nowrap">⛔ Blokir</button>` : ''}
+      ${d.device_type !== 'router'
+        ? (d.is_blocked
+          ? `<button onclick="unblockDevice(${d.id}, this)" class="text-[11px] px-2 py-1 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/30 transition whitespace-nowrap font-semibold">🔓 Buka Blokir</button>`
+          : `<button onclick="blockDevice(${d.id}, this)" class="text-[11px] px-2 py-1 rounded bg-red-500/15 border border-red-500/30 text-red-300 hover:bg-red-500/25 transition whitespace-nowrap">⛔ Blokir</button>`)
+        : ''}
       ${knownBtn}
       <button onclick="deleteDevice(${d.id})" class="text-[11px] px-2 py-1 rounded bg-red-500/10 border border-red-500/25 text-red-300 hover:bg-red-500/20 transition whitespace-nowrap">🗑 Hapus</button>
       <span id="ping-${d.id}" class="text-[10px] text-sky-300 self-center"></span>`;
@@ -1275,6 +1399,7 @@
             </div>
             <div class="mt-1 text-xs font-medium text-slate-200 truncate">${esc(d.alias || d.hostname || d.vendor || 'Perangkat')}</div>
             <div class="text-[10px] text-slate-500 font-mono truncate">${esc(d.mac || '')}${d.vendor ? ' • ' + esc(d.vendor) : ''}</div>
+            ${d.os_hint ? `<div class="text-[10px] text-sky-400/90 truncate mt-0.5">${esc(d.os_hint)}</div>` : ''}
             <input class="alias-input w-full text-[11px] text-slate-300 mt-1.5 px-1.5 py-1 rounded bg-slate-900/60"
                    placeholder="Beri nama perangkat..." value="${esc(d.alias || '')}"
                    onchange="saveAlias(${d.id}, this.value)" />

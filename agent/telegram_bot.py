@@ -13,6 +13,10 @@ Fitur:
         /speedtest           -> jalankan pengukuran kecepatan internet
         /history             -> riwayat keluar/masuk perangkat
         /report              -> laporan ringkas jaringan saat ini
+        /monitor [on|off]    -> pause/lanjutkan pemindaian (hemat daya)
+        /block <ip>          -> blokir perangkat (1-klik)
+        /unblock <ip>        -> buka blokir perangkat
+        /shutdown            -> matikan server NetGuard
 
 Bot ini diimplementasikan dengan Bot API Telegram murni (HTTP long
 polling via `requests`) sehingga tidak memerlukan dependensi tambahan
@@ -53,6 +57,10 @@ class TelegramBot:
         on_ping: Optional[Callable[[str], str]] = None,
         on_history: Optional[Callable[[], str]] = None,
         on_report: Optional[Callable[[], str]] = None,
+        on_monitor: Optional[Callable[[str], str]] = None,
+        on_shutdown: Optional[Callable[[], str]] = None,
+        on_block: Optional[Callable[[str], str]] = None,
+        on_unblock: Optional[Callable[[str], str]] = None,
     ):
         self.token = (token if token is not None else config.TELEGRAM_BOT_TOKEN).strip()
         self.chat_id = (chat_id if chat_id is not None else config.TELEGRAM_CHAT_ID).strip()
@@ -67,6 +75,10 @@ class TelegramBot:
         self.on_ping = on_ping or (lambda ip: "Ping tidak tersedia.")
         self.on_history = on_history or (lambda: "Riwayat tidak tersedia.")
         self.on_report = on_report or (lambda: "Laporan tidak tersedia.")
+        self.on_monitor = on_monitor or (lambda arg="": "Pengaturan monitor tidak tersedia.")
+        self.on_shutdown = on_shutdown or (lambda: "Shutdown tidak tersedia.")
+        self.on_block = on_block or (lambda ip: "Blokir tidak tersedia.")
+        self.on_unblock = on_unblock or (lambda ip: "Buka blokir tidak tersedia.")
 
         self._running = False
         self._thread: Optional[threading.Thread] = None
@@ -251,6 +263,10 @@ class TelegramBot:
                 "• /speedtest - Uji kecepatan internet\n"
                 "• /history - Riwayat keluar/masuk perangkat\n"
                 "• /report - Laporan ringkas jaringan saat ini\n"
+                "• /monitor [on|off] - Pause/lanjutkan pemindaian (hemat daya)\n"
+                "• /block <ip> - Blokir perangkat (1-klik)\n"
+                "• /unblock <ip> - Buka blokir perangkat\n"
+                "• /shutdown - Matikan server NetGuard\n"
                 "• /help - Tampilkan bantuan ini",
             )
         elif command == "/status":
@@ -286,6 +302,31 @@ class TelegramBot:
                 target=lambda: self._reply(chat_id, self.on_report()),
                 daemon=True,
             ).start()
+        elif command == "/monitor":
+            arg = args[0].lower() if args else ""
+            self._reply(chat_id, self.on_monitor(arg))
+        elif command == "/shutdown":
+            self._reply(chat_id, self.on_shutdown())
+        elif command == "/block":
+            ip = args[0] if args else ""
+            if not ip:
+                self._reply(chat_id, "Format: /block <alamat-ip>\nContoh: /block 192.168.18.50")
+            else:
+                self._reply(chat_id, f"⏳ Memproses blokir <code>{ip}</code>...")
+                threading.Thread(
+                    target=lambda ip=ip: self._reply(chat_id, self.on_block(ip)),
+                    daemon=True,
+                ).start()
+        elif command == "/unblock":
+            ip = args[0] if args else ""
+            if not ip:
+                self._reply(chat_id, "Format: /unblock <alamat-ip>\nContoh: /unblock 192.168.18.50")
+            else:
+                self._reply(chat_id, f"⏳ Memproses buka blokir <code>{ip}</code>...")
+                threading.Thread(
+                    target=lambda ip=ip: self._reply(chat_id, self.on_unblock(ip)),
+                    daemon=True,
+                ).start()
         elif command == "/speedtest":
             self._reply(chat_id, "⏳ Menjalankan speedtest, harap tunggu...")
             # Jalankan di thread terpisah agar polling tidak terblokir

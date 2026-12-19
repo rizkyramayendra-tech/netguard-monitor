@@ -24,6 +24,7 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Dict, List, Optional
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
@@ -32,6 +33,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from agent import blocker as blocker_mod
 from agent import config
 from agent import diagnostics as diag
 from agent import ids as ids_module
@@ -105,6 +107,7 @@ DEFAULT_SETTINGS: Dict = {
     "router_password": "",
     "daily_report_enabled": False,     # laporan ringkas harian via Telegram
     "gateway_mac_baseline": "",        # baseline MAC gateway (deteksi ARP spoofing)
+    "monitoring_enabled": True,        # False = mode hemat daya (pause scan/diagnostik)
 }
 
 _settings: Dict = dict(DEFAULT_SETTINGS)
@@ -287,6 +290,7 @@ def _snapshot_state() -> Dict:
         "speedtest": speedtest,
         "latency_history": history,
         "intruder_mode": {"enabled": _settings.get("intruder_enabled", True)},
+        "monitoring": {"enabled": bool(_settings.get("monitoring_enabled", True))},
         "events": _recent_events(20),
         "health": _health_score(),
         "speedtest_history": _speedtest_history(5),
@@ -484,6 +488,226 @@ def _cleanup_infra_alerts() -> None:
         logger.debug("Cleanup alert infrastruktur gagal: %s", exc)
 
 
+# ---------------------------------------------------------------------
+# Maintenance: auto cleanup database & cache
+# ---------------------------------------------------------------------
+def _db_file_path():
+    """Path file SQLite lokal (untuk cek ukuran/VACUUM)."""
+    url = config.DATABASE_URL or ""
+    if url.startswith("sqlite:///"):
+        p = url[len("sqlite:///"):]
+        path = Path(p)
+        if not path.is_absolute():
+            path = config.ROOT_DIR / path
+        return path
+    return None
+
+
+def auto_cleanup_db() -> Dict:
+    """Prune data lama & VACUUM SQLite bila perlu.
+
+    - PingLog: hapus sampel >24 jam, maksimal 1000 sampel terbaru disimpan.
+    - ConnectionEvent & Alert: hapus yang lebih tua dari 7 hari.
+    - VACUUM jika ukuran file > 5 MB atau ada baris terpangkas.
+    Nama/alias perangkat tepercaya TIDAK pernah dihapus.
+    """
+    stats = {
+        "ping_pruned": 0, "events_pruned": 0, "alerts_pruned": 0,
+        "vacuumed": False, "freed_mb": 0.0, "db_size_mb": 0.0,
+    }
+    now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
+    cutoff_24h = now_utc - timedelta(hours=24)
+    cutoff_7d = now_utc - timedelta(days=7)
+
+    try:
+        with db_mod.db_session() as session:
+            # PingLog: pertahankan maks 1000 sampel terbaru DAN <=24 jam
+            total = session.query(PingLog).count()
+            if total > 1000:
+                keep = (
+                    session.query(PingLog.id)
+                    .order_by(PingLog.id.desc())
+                    .offset(999)
+                    .first()
+                )
+                q = session.query(PingLog).filter(PingLog.created_at < cutoff_24h)
+                if keep:
+                    q = q.filter(PingLog.id < keep[0])
+                stats["ping_pruned"] = q.delete(synchronize_session=False)
+            else:
+                stats["ping_pruned"] = (
+                    session.query(PingLog)
+                    .filter(PingLog.created_at < cutoff_24h)
+                    .delete(synchronize_session=False)
+                )
+
+            stats["events_pruned"] = (
+                session.query(ConnectionEvent)
+                .filter(ConnectionEvent.created_at < cutoff_7d)
+                .delete(synchronize_session=False)
+            )
+            stats["alerts_pruned"] = (
+                session.query(Alert)
+                .filter(Alert.timestamp < cutoff_7d)
+                .delete(synchronize_session=False)
+            )
+    except Exception as exc:
+        logger.error("Auto cleanup DB gagal: %s", exc)
+        stats["error"] = str(exc)
+        return stats
+
+    # VACUUM bila file > 5MB atau ada pemangkasan
+    pruned_total = (stats["ping_pruned"] + stats["events_pruned"]
+                    + stats["alerts_pruned"])
+    db_path = _db_file_path()
+    try:
+        size_before = db_path.stat().st_size if db_path and db_path.exists() else 0
+        if db_path and (size_before > 5 * 1024 * 1024 or pruned_total > 0):
+            with db_mod.engine.connect() as conn:
+                conn.exec_driver_sql("VACUUM")
+                conn.commit()
+            stats["vacuumed"] = True
+        size_after = db_path.stat().st_size if db_path and db_path.exists() else 0
+        stats["db_size_mb"] = round(size_after / (1024 * 1024), 2)
+        stats["freed_mb"] = round(max(0, size_before - size_after) / (1024 * 1024), 2)
+    except Exception as exc:
+        logger.debug("VACUUM gagal: %s", exc)
+
+    if pruned_total or stats["vacuumed"]:
+        logger.info(
+            "Auto cleanup: -%d ping, -%d events, -%d alerts, vacuum=%s",
+            stats["ping_pruned"], stats["events_pruned"],
+            stats["alerts_pruned"], stats["vacuumed"],
+        )
+    return stats
+
+
+async def cleanup_loop() -> None:
+    """Jalankan auto_cleanup_db tiap 6 jam."""
+    while True:
+        try:
+            await asyncio.sleep(6 * 3600)
+            await asyncio.get_event_loop().run_in_executor(None, auto_cleanup_db)
+        except asyncio.CancelledError:
+            break
+        except Exception as exc:
+            logger.error("cleanup_loop error: %s", exc)
+            await asyncio.sleep(300)
+
+
+# ---------------------------------------------------------------------
+# Callback Telegram tambahan (monitor/block/shutdown)
+# ---------------------------------------------------------------------
+def _tg_monitor_text(arg: str = "") -> str:
+    """Pause/resume pemindaian via /monitor on|off."""
+    arg = (arg or "").strip().lower()
+    current = bool(_settings.get("monitoring_enabled", True))
+    if arg in ("on", "aktif", "1", "resume", "mulai"):
+        new_state = True
+    elif arg in ("off", "nonaktif", "0", "pause", "jeda", "hemat"):
+        new_state = False
+    elif arg == "":
+        new_state = not current
+    else:
+        return (
+            "Penggunaan: /monitor on atau /monitor off\n"
+            f"Status saat ini: <b>{'AKTIF' if current else 'Dijeda'}</b>"
+        )
+
+    _settings["monitoring_enabled"] = new_state
+    _save_settings()
+    _push_ws_event(_snapshot_state())
+    if new_state:
+        return (
+            "▶️ <b>Pemindaian Dilanjutkan</b>\n\n"
+            "NetGuard Monitor kembali aktif memindai jaringan."
+        )
+    return (
+        "⏸️ <b>Mode Hemat Daya Aktif</b>\n\n"
+        "Pemindaian dijeda. Bot Telegram tetap mendengarkan — "
+        "kirim /monitor on untuk bangunkan kembali."
+    )
+
+
+def _tg_shutdown_text() -> str:
+    """Hentikan server NetGuard Monitor dari Telegram."""
+    import os
+    import signal
+
+    def _shutdown():
+        time.sleep(1.0)
+        try:
+            if blocker_mod.blocker:
+                blocker_mod.blocker.release_all()
+        except Exception:
+            pass
+        try:
+            signal.raise_signal(signal.SIGINT)
+        except Exception:
+            try:
+                os._exit(0)
+            except Exception:
+                pass
+
+    threading.Thread(target=_shutdown, daemon=True).start()
+    return (
+        "🛑 <b>NetGuard Monitor dimatikan</b>\n\n"
+        "Server akan berhenti dalam beberapa detik. "
+        "Jalankan ulang dengan run.py atau Pasang_AutoStart.bat."
+    )
+
+
+def _find_device_id_by_ip(ip: str) -> int:
+    """Cari device_id dari IP di cache devices."""
+    with _state_lock:
+        devices = list(_devices_cache)
+    for d in devices:
+        if d.get("ip") == ip:
+            return d.get("id") or 0
+    # fallback: DB langsung
+    resolved = _get_device_ids(ip=ip)
+    return resolved[0] if resolved else 0
+
+
+def _tg_block_text(ip: str) -> str:
+    """Blokir perangkat berdasarkan IP via /block <ip>."""
+    ip = (ip or "").strip()
+    try:
+        ipaddress.ip_address(ip)
+    except ValueError:
+        return "Format IP tidak valid. Contoh: /block 192.168.18.50"
+    device_id = _find_device_id_by_ip(ip)
+    if not device_id:
+        return f"Perangkat dengan IP <code>{ip}</code> tidak ditemukan di jaringan."
+    result = _block_device_core(ip=ip, mac="", device_id=device_id)
+    if result.get("ok"):
+        mode = result.get("mode", "")
+        label = {"mikrotik": "MikroTik API", "arp": "Isolasi ARP",
+                 "standard": "Panduan Manual"}.get(mode, mode)
+        return (
+            f"⛔ <b>Perangkat {ip} Diblokir</b>\n\n"
+            f"Mode: <b>{label}</b>\n{result.get('message','')}\n\n"
+            "Gunakan /unblock " + ip + " untuk membuka blokir."
+        )
+    return f"❌ Gagal memblokir {ip}: {result.get('error') or result.get('message','')}"
+
+
+def _tg_unblock_text(ip: str) -> str:
+    """Buka blokir perangkat berdasarkan IP via /unblock <ip>."""
+    ip = (ip or "").strip()
+    try:
+        ipaddress.ip_address(ip)
+    except ValueError:
+        return "Format IP tidak valid. Contoh: /unblock 192.168.18.50"
+    device_id = _find_device_id_by_ip(ip)
+    if not device_id:
+        return f"Perangkat dengan IP <code>{ip}</code> tidak ditemukan."
+    result = _unblock_device_core(ip=ip, mac="", device_id=device_id)
+    if result.get("ok"):
+        return f"✅ <b>Blokir untuk {ip} dibuka.</b>\n\n{result.get('message','')}"
+    return f"❌ Gagal membuka blokir {ip}: {result.get('error') or result.get('message','')}"
+
+
 def _quality_label(latency_ms) -> str:
     """Label kualitas koneksi berdasarkan latency (ms)."""
     if latency_ms is None:
@@ -651,26 +875,41 @@ def _handle_scan_anomalies(
 
 
 def _measure_device_latencies(devices: List[Dict]) -> None:
-    """Ukur latency live tiap perangkat online (ping 1x, paralel)."""
+    """Ukur latency live tiap perangkat online (hybrid TCP/ICMP, paralel)."""
     targets = [d for d in devices if d.get("is_online") and d.get("ip")]
     if not targets:
         return
 
     def _ping_one(d):
         try:
-            return d, diag.ping_target("dev", d["ip"], count=1)
+            return d, scanner.probe_device_latency(d["ip"])
         except Exception:
-            return d, None
+            return d, {"latency_ms": None, "open_ports": []}
 
     workers = min(24, len(targets))
     with ThreadPoolExecutor(max_workers=workers) as pool:
         for d, result in pool.map(_ping_one, targets):
-            if result and result.reachable and result.latency_ms is not None:
-                d["latency_ms"] = round(result.latency_ms)
+            lat = (result or {}).get("latency_ms")
+            if lat is not None:
+                d["latency_ms"] = round(lat)
                 d["quality"] = _quality_label(d["latency_ms"])
             else:
                 d["latency_ms"] = None
                 d["quality"] = "Tidak Terjangkau"
+            open_ports = (result or {}).get("open_ports") or d.get("open_ports") or []
+            if open_ports:
+                d["open_ports"] = open_ports
+            # Fingerprint OS/brand dari sinyal port + hostname + vendor
+            try:
+                d["os_hint"] = scanner.fingerprint_device(
+                    d.get("device_type") or "other",
+                    d.get("hostname") or "",
+                    d.get("vendor") or "",
+                    open_ports,
+                    d.get("is_private_mac", False),
+                )
+            except Exception:
+                d["os_hint"] = ""
 
 
 def _notify_new_devices(new_devices: List[Dict]) -> None:
@@ -729,6 +968,11 @@ async def scan_loop() -> None:
     loop = asyncio.get_event_loop()
     while True:
         try:
+            # Mode hemat daya: /monitor off -> skip scan, bot tetap aktif
+            if not _settings.get("monitoring_enabled", True):
+                await asyncio.sleep(10)
+                continue
+
             # Interval scan dapat diubah runtime dari dashboard/Telegram
             interval = int(_settings.get("scan_interval", config.SCAN_INTERVAL))
             await asyncio.sleep(max(10, interval))
@@ -799,6 +1043,9 @@ def _merged_devices(scanned: List[Dict]) -> List[Dict]:
                 "is_online": True,
                 "device_type": (row or {}).get("device_type") or dev.get("device_type", "other"),
                 "is_private_mac": dev.get("is_private_mac", False),
+                "is_blocked": bool((row or {}).get("is_blocked")),
+                "os_hint": dev.get("os_hint", ""),
+                "open_ports": dev.get("open_ports", []),
             }
         )
         merged[mac] = entry
@@ -819,6 +1066,9 @@ async def diagnostics_loop() -> None:
     while True:
         try:
             await asyncio.sleep(config.PING_INTERVAL)
+
+            if not _settings.get("monitoring_enabled", True):
+                continue  # mode hemat daya: lewati siklus diagnostik
 
             result = await loop.run_in_executor(None, diag.collect_diagnostics)
             await loop.run_in_executor(None, _save_ping_logs, result)
@@ -1268,6 +1518,10 @@ async def lifespan(app: FastAPI):
         on_ping=_tg_ping_text,
         on_history=_tg_history_text,
         on_report=_tg_report_text,
+        on_monitor=_tg_monitor_text,
+        on_shutdown=_tg_shutdown_text,
+        on_block=_tg_block_text,
+        on_unblock=_tg_unblock_text,
     )
     # Terapkan kredensial dari file .env (fallback) lalu file settings
     _notifier.apply_settings(
@@ -1284,6 +1538,7 @@ async def lifespan(app: FastAPI):
         asyncio.create_task(broadcast_loop(), name="broadcast_loop"),
         asyncio.create_task(ws_event_loop(), name="ws_event_loop"),
         asyncio.create_task(daily_report_loop(), name="daily_report_loop"),
+        asyncio.create_task(cleanup_loop(), name="cleanup_loop"),
     ]
 
     # Trigger scan awal segera (tanpa menunggu interval)
@@ -1303,6 +1558,10 @@ async def lifespan(app: FastAPI):
 
     # --- Shutdown ---
     logger.info("NetGuard Monitor shutdown...")
+    try:
+        blocker_mod.blocker.release_all()
+    except Exception:
+        pass
     for t in tasks:
         t.cancel()
     if _ids_detector:
@@ -1574,6 +1833,7 @@ async def api_get_settings():
         "router_password": _settings.get("router_password", ""),
         "mikrotik_configured": router_control.mikrotik_configured(_settings),
         "daily_report_enabled": _settings.get("daily_report_enabled", False),
+        "monitoring_enabled": _settings.get("monitoring_enabled", True),
     }
 
 
@@ -1754,12 +2014,121 @@ async def api_test_router():
 
 
 # ---------------------------------------------------------------------
-# Blokir perangkat via router
+# Blokir / Buka Blokir perangkat (manual, 1-klik)
 # ---------------------------------------------------------------------
+def _get_device_ids(ip: str = "", mac: str = "", device_id: int = 0):
+    """Ambil (device_id, ip, mac) dari DB berdasarkan id/ip/mac."""
+    with db_mod.db_session() as session:
+        q = session.query(Device)
+        if device_id:
+            q = q.filter(Device.id == device_id)
+        elif ip:
+            q = q.filter(Device.ip == ip)
+        elif mac:
+            q = q.filter(Device.mac == mac.upper())
+        else:
+            return None
+        dev = q.first()
+        if not dev:
+            return None
+        return dev.id, dev.ip, dev.mac
+
+
+def _set_blocked_flag(device_id: int, blocked: bool) -> None:
+    try:
+        with db_mod.db_session() as session:
+            dev = session.query(Device).filter(Device.id == device_id).first()
+            if dev:
+                dev.is_blocked = 1 if blocked else 0
+    except Exception as exc:
+        logger.debug("Gagal update flag blocked: %s", exc)
+
+
+def _block_device_core(ip: str, mac: str, device_id: int = 0) -> Dict:
+    """Logika blokir bersama untuk REST & Telegram.
+
+    Prioritas: MikroTik API -> Isolasi ARP aktif -> panduan router standar.
+    """
+    resolved = _get_device_ids(ip=ip, mac=mac, device_id=device_id)
+    if resolved:
+        device_id, ip, mac = resolved
+
+    if not ip:
+        return {"ok": False, "error": "IP perangkat tidak diketahui."}
+
+    # Mode A: MikroTik RouterOS API
+    if router_control.mikrotik_configured(_settings):
+        result = router_control.block_device(_settings, ip, mac or "")
+        if result.get("ok"):
+            if device_id:
+                _set_blocked_flag(device_id, True)
+            return {**result, "mode": "mikrotik"}
+        logger.warning("Blokir MikroTik gagal, coba Isolasi ARP: %s", result.get("message"))
+
+    # Mode B: Isolasi ARP aktif di LAN (butuh admin/Npcap)
+    gw = scanner.detect_gateway() or ""
+    arp_res = blocker_mod.blocker.block(ip, mac or "", gw)
+    if arp_res.get("ok"):
+        if device_id:
+            _set_blocked_flag(device_id, True)
+        return {**arp_res, "mode": "arp"}
+
+    # Fallback: panduan manual router standar
+    router_url = _settings.get("router_url") or (f"http://{gw}" if gw else "")
+    return {
+        "ok": True,
+        "mode": "standard",
+        "ip": ip,
+        "mac": mac or "",
+        "router_url": router_url,
+        "message": (
+            "Isolasi ARP tidak tersedia (butuh hak Administrator + Npcap). "
+            "Blokir manual via halaman admin router."
+        ),
+    }
+
+
+def _unblock_device_core(ip: str, mac: str = "", device_id: int = 0) -> Dict:
+    """Logika buka blokir bersama untuk REST & Telegram."""
+    resolved = _get_device_ids(ip=ip, mac=mac, device_id=device_id)
+    if resolved:
+        device_id, ip, mac = resolved
+    if not ip:
+        return {"ok": False, "error": "IP perangkat tidak diketahui."}
+
+    messages = []
+    any_ok = False
+
+    # Hentikan Isolasi ARP (Mode B)
+    arp_res = blocker_mod.blocker.unblock(ip, mac or "")
+    if arp_res.get("ok"):
+        any_ok = True
+        messages.append(arp_res.get("message", ""))
+
+    # Hapus rule firewall MikroTik (Mode A) bila dikonfigurasi
+    if router_control.mikrotik_configured(_settings):
+        mt_res = router_control.unblock_device(_settings, ip, mac or "")
+        if mt_res.get("ok"):
+            any_ok = True
+            messages.append(mt_res.get("message", ""))
+        elif not arp_res.get("ok"):
+            messages.append(mt_res.get("message", ""))
+
+    if device_id:
+        _set_blocked_flag(device_id, False)
+
+    if not any_ok and not messages:
+        return {"ok": False, "error": f"Perangkat {ip} tidak dalam daftar blokir."}
+    return {
+        "ok": True,
+        "mode": "mixed",
+        "message": " ".join(m for m in messages if m) or f"Blokir untuk {ip} dibuka.",
+    }
+
+
 @app.post("/api/devices/{device_id}/block")
 async def api_device_block(device_id: int):
-    """Blokir perangkat: otomatis via MikroTik API, atau panduan MAC
-    untuk router standar (frontend menyalin MAC & membuka halaman admin)."""
+    """Blokir perangkat secara manual (MikroTik / Isolasi ARP / panduan)."""
     loop = asyncio.get_event_loop()
 
     def _get_dev():
@@ -1774,28 +2143,56 @@ async def api_device_block(device_id: int):
         if info is None:
             return {"ok": False, "error": "Perangkat tidak ditemukan"}
         ip, mac = info
-
-        if router_control.mikrotik_configured(_settings):
-            result = await loop.run_in_executor(
-                None, router_control.block_device, _settings, ip, mac
-            )
-            result["mode"] = "mikrotik"
-            return result
-
-        # Mode router standar -> kembalikan data untuk bantuan manual
-        gw = scanner.detect_gateway() or ""
-        router_url = _settings.get("router_url") or (f"http://{gw}" if gw else "")
-        return {
-            "ok": True,
-            "mode": "standard",
-            "ip": ip,
-            "mac": mac,
-            "router_url": router_url,
-            "message": "Salin alamat MAC perangkat lalu tempel di halaman admin router untuk memblokirnya.",
-        }
+        result = await loop.run_in_executor(None, _block_device_core, ip, mac, device_id)
+        return result
     except Exception as exc:
         logger.error("Block device gagal: %s", exc)
         return {"ok": False, "error": str(exc)}
+
+
+@app.post("/api/devices/{device_id}/unblock")
+async def api_device_unblock(device_id: int):
+    """Buka blokir perangkat secara manual (1-klik restore akses)."""
+    loop = asyncio.get_event_loop()
+
+    def _get_dev():
+        with db_mod.db_session() as session:
+            dev = session.query(Device).filter(Device.id == device_id).first()
+            if not dev:
+                return None
+            return dev.ip, dev.mac
+
+    try:
+        info = await loop.run_in_executor(None, _get_dev)
+        if info is None:
+            return {"ok": False, "error": "Perangkat tidak ditemukan"}
+        ip, mac = info
+        result = await loop.run_in_executor(None, _unblock_device_core, ip, mac, device_id)
+        return result
+    except Exception as exc:
+        logger.error("Unblock device gagal: %s", exc)
+        return {"ok": False, "error": str(exc)}
+
+
+@app.post("/api/system/cleanup")
+async def api_system_cleanup():
+    """Jalankan pembersihan cache/database manual (1-klik)."""
+    loop = asyncio.get_event_loop()
+    stats = await loop.run_in_executor(None, auto_cleanup_db)
+    return {"ok": True, **stats}
+
+
+class MonitorSetting(BaseModel):
+    enabled: bool = True
+
+
+@app.post("/api/system/monitor")
+async def api_set_monitor(payload: MonitorSetting):
+    """Pause/lanjutkan pemindaian (mode hemat daya)."""
+    _settings["monitoring_enabled"] = bool(payload.enabled)
+    _save_settings()
+    _push_ws_event(_snapshot_state())
+    return {"ok": True, "monitoring_enabled": _settings["monitoring_enabled"]}
 
 
 # ---------------------------------------------------------------------

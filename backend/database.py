@@ -47,6 +47,7 @@ class Device(Base):
     status = Column(String(50), default="Perangkat Dikenal")
     alias = Column(String(255), default="")  # Nama kustom perangkat
     device_type = Column(String(20), default="")  # override manual: router|phone|pc|tv|other
+    is_blocked = Column(Integer, default=0)        # 0/1 — diblokir via BlockerManager/router
     first_seen = Column(DateTime, default=_utcnow)
     last_seen = Column(DateTime, default=_utcnow, onupdate=_utcnow)
 
@@ -60,6 +61,7 @@ class Device(Base):
             "status": self.status or "Perangkat Dikenal",
             "alias": self.alias or "",
             "device_type": self.device_type or "",
+            "is_blocked": bool(self.is_blocked),
             "first_seen": self.first_seen.isoformat() if self.first_seen else "",
             "last_seen": self.last_seen.isoformat() if self.last_seen else "",
         }
@@ -201,6 +203,7 @@ def _ensure_columns() -> None:
         "devices": {
             "alias": "ALTER TABLE devices ADD COLUMN alias VARCHAR(255) DEFAULT ''",
             "device_type": "ALTER TABLE devices ADD COLUMN device_type VARCHAR(20) DEFAULT ''",
+            "is_blocked": "ALTER TABLE devices ADD COLUMN is_blocked INTEGER DEFAULT 0",
         },
     }
     try:

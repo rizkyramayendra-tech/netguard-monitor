@@ -33,6 +33,10 @@ class Notifier:
         on_ping: Optional[Callable[[str], str]] = None,
         on_history: Optional[Callable[[], str]] = None,
         on_report: Optional[Callable[[], str]] = None,
+        on_monitor: Optional[Callable[[str], str]] = None,
+        on_shutdown: Optional[Callable[[], str]] = None,
+        on_block: Optional[Callable[[str], str]] = None,
+        on_unblock: Optional[Callable[[str], str]] = None,
     ):
         self._on_status = on_status
         self._on_devices = on_devices
@@ -43,6 +47,10 @@ class Notifier:
         self._on_ping = on_ping
         self._on_history = on_history
         self._on_report = on_report
+        self._on_monitor = on_monitor
+        self._on_shutdown = on_shutdown
+        self._on_block = on_block
+        self._on_unblock = on_unblock
 
         self._bot: Optional[tg.TelegramBot] = None
         self._lock = threading.Lock()
@@ -112,6 +120,10 @@ class Notifier:
                     on_ping=self._on_ping,
                     on_history=self._on_history,
                     on_report=self._on_report,
+                    on_monitor=self._on_monitor,
+                    on_shutdown=self._on_shutdown,
+                    on_block=self._on_block,
+                    on_unblock=self._on_unblock,
                 )
                 try:
                     self._bot.start()

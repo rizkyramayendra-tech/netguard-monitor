@@ -2,7 +2,7 @@
 
 **NetGuard Monitor** adalah dasbor *Network Security Command Center* all-in-one untuk memantau, mendiagnosis, dan mengamankan jaringan lokal Anda — lengkap dengan deteksi intrusi, pemetaan topologi live, bot Telegram dua arah, dan laporan audit yang siap cetak.
 
-> **v11.0** — Network Health Score real-time, Laporan PDF 1-klik, riwayat speedtest, dan Anti-ARP Spoofing / IP Conflict Guard.
+> **v12.0** — Enterprise Glass UI, pengukuran latensi hybrid TCP/ICMP yang akurat, fingerprint OS/perangkat cerdas, mesin Blokir/Buka-Blokir 1-klik (Isolasi ARP + MikroTik), kontrol Telegram `/monitor` `/block` `/unblock` `/shutdown`, auto-cleanup database, dan auto-start Windows.
 
 ---
 
@@ -12,6 +12,12 @@
 |---|---|
 | 📡 **Telemetri Real-Time** | Ping berkala ke Router/Gateway dan DNS publik (Cloudflare & Google) — latensi, packet loss, grafik Chart.js live, plus statistik Min/Rata-rata/Maks. |
 | ❤️ **Skor Kesehatan Jaringan (0–100)** | Skor live berbasis latency, packet loss, dan perangkat asing — tampil di dashboard dan tersinkron dengan bot Telegram `/status` & `/report`. |
+| ⚡ **Latensi Hybrid Presisi** | Pengukuran latency perangkat via TCP handshake RTT ke port umum (80/443/62078/5555/dll) dengan fallback ICMP — HP & router yang memblokir ping tetap terukur akurat. |
+| 🧬 **Smart OS/Brand Fingerprinting** | Identifikasi OS & merek perangkat (Apple iOS, Android, PC Windows, Mac, Smart TV) dari port signature + hostname + vendor OUI — akurat bahkan untuk Private MAC. |
+| 🔐 **Block/Unblock Engine 1-Klik** | Blokir manual per perangkat: Mode A MikroTik firewall drop rule, Mode B **Isolasi ARP aktif** (tanpa login router), fallback panduan MAC — plus tombol **Buka Blokir** untuk restore instan. Tidak ada pemblokiran otomatis. |
+| ⏸️ **Mode Hemat Daya** | Pause/resume pemindaian dari dashboard atau Telegram (`/monitor off`) — bot tetap mendengar untuk bangunkan jarak jauh. |
+| 🧹 **Auto Cleanup Database** | Prune telemetri >24 jam (maks 1.000 sampel), log >7 hari, dan VACUUM SQLite >5 MB — tombol **Bersihkan Cache** + jadwal tiap 6 jam. Nama tepercaya tidak pernah dihapus. |
+| 🪟 **Auto-Start Windows** | `Pasang_AutoStart.bat` / `Hapus_AutoStart.bat` — NetGuard berjalan silent di background setiap login. |
 | 🔍 **Smart Device Discovery** | ARP scan + ping sweep fallback, resolusi hostname NetBIOS/reverse-DNS, **mDNS & SSDP (UPnP)** untuk menemukan nama perangkat ramah (Smart TV, Chromecast, PC Windows) meski memakai Private MAC. |
 | 🧠 **Klasifikasi Multi-Signal** | 10 kategori perangkat (`router`, `repeater`, `phone`, `pc`, `tv`, `cctv`, `printer`, `console`, `iot`, `other`) dari kombinasi pola hostname, database vendor IEEE OUI, dan port probing non-blocking. |
 | 🗺️ **Peta Topologi Jaringan Live** | Diagram visual Internet → Router → perangkat dengan ikon tipe, indikator online berdenyut, dan garis koneksi animasi. |
@@ -23,7 +29,7 @@
 | 🧪 **Speedtest + Grafik Tren** | Pengukuran on-demand dengan mini bar-chart perbandingan 5 hasil terakhir (Download/Upload Mbps). |
 | 📄 **Laporan Audit PDF 1-Klik** | Tombol cetak di header menghasilkan laporan eksekutif (skor kesehatan, telemetri, speedtest, tabel perangkat, log keamanan) siap simpan sebagai PDF. |
 | 🎨 **UI Enterprise Light/Dark** | Tema terang/gelap dengan sinkronisasi `prefers-color-scheme`, mode waspada penyusup, dan popover pemilih tipe perangkat. |
-| 🤖 **Bot Telegram 10 Perintah** | `/start` `/help` `/status` `/devices` `/scan` `/speedtest` `/unknown` `/intruder` `/ping` `/history` `/report` — plus **laporan ringkas harian otomatis pukul 21:00 WIB**. |
+| 🤖 **Bot Telegram 14 Perintah** | `/status` `/devices` `/scan` `/speedtest` `/unknown` `/intruder` `/ping` `/history` `/report` `/monitor` `/block` `/unblock` `/shutdown` `/help` — plus **laporan ringkas harian otomatis pukul 21:00 WIB**. |
 | 🛡️ **IDS Built-in** | Sniffer Scapy untuk ARP spoofing & SYN flood/port scanning (butuh Npcap/root). |
 
 ---
@@ -43,6 +49,7 @@ netguard-monitor/
 │   ├── diagnostics.py      # Ping, latensi, packet loss, diagnosa, speedtest
 │   ├── ids.py              # IDS: ARP spoofing & SYN flood (Scapy)
 │   ├── router_control.py   # Klien RouterOS API MikroTik (tanpa dependensi)
+│   ├── blocker.py          # BlockerManager: Isolasi ARP anti-MITM 1-klik
 │   ├── wol.py              # Magic Packet Wake-on-LAN (UDP port 9/7)
 │   ├── notifier.py         # Wrapper notifikasi Telegram runtime
 │   └── telegram_bot.py     # Bot Telegram long-polling + 10 perintah
@@ -57,6 +64,9 @@ netguard-monitor/
     ├── index.html          # Dashboard SPA (Tailwind CDN + Chart.js)
     ├── manifest.json       # PWA manifest (Add to Home Screen)
     └── sw.js               # Service worker minimal
+├── Pasang_AutoStart.bat    # Daftarkan auto-start Windows (Task Scheduler)
+├── Hapus_AutoStart.bat     # Copot auto-start
+└── netguard_autostart.vbs  # Launcher tersembunyi untuk auto-start
 ```
 
 **Alur data:** `agent/scanner` + `agent/diagnostics` berjalan di thread executor → `backend/main.py` menyimpan ke SQLite, memperkaya state, lalu broadcast via **WebSocket** ke dashboard. Notifikasi Telegram dikirim asynchronous dari `agent/notifier` + `agent/telegram_bot` (long-polling, perintah dibalas di thread agar polling tidak pernah terblokir).
@@ -134,6 +144,10 @@ Buat bot via **@BotFather** (`/newbot`), isi token & chat ID di modal **Pengatur
 | `/ping <ip>` | Ping IP tertentu, lapor latency & packet loss |
 | `/history` | 15 event keluar/masuk terakhir |
 | `/report` | Laporan ringkas jaringan saat ini (on-demand) |
+| `/monitor on\|off` | Lanjutkan / jeda pemindaian (mode hemat daya) |
+| `/block <ip>` | Blokir perangkat (MikroTik / Isolasi ARP) |
+| `/unblock <ip>` | Buka blokir perangkat |
+| `/shutdown` | Matikan server NetGuard dari jarak jauh |
 | `/help` | Bantuan semua perintah |
 
 Aktifkan **"Kirim Laporan Ringkas Harian (21:00 WIB)"** di modal Telegram untuk digest otomatis setiap malam.
@@ -148,6 +162,23 @@ Aktifkan **"Kirim Laporan Ringkas Harian (21:00 WIB)"** di modal Telegram untuk 
 - **Log**: tab *Log Keamanan* (IDS & alert) dan *Riwayat Keluar-Masuk*.
 - **Aksi Manual**: scan ulang, speedtest + grafik tren, interval scan.
 - **🖨️ Cetak Laporan**: laporan audit PDF 1-klik.
+- **⏸️ Mode Hemat Daya**: tombol Jeda/Lanjutkan pemindaian.
+- **🧹 Bersihkan Cache**: pangkas data lama & optimalkan SQLite manual.
+
+### Blokir Perangkat (Manual)
+
+Tombol **⛔ Blokir** hanya aktif saat Anda klik — tidak ada blokir otomatis:
+
+1. **MikroTik** (bila dikonfigurasi): firewall drop rule ditambah/dihapus via API.
+2. **Router Standar**: **Isolasi ARP** — server mengirim ARP reply palsu ke target sehingga akses internetnya terputus selama aplikasi berjalan (butuh hak Administrator + Npcap). Jika tidak tersedia, dashboard menampilkan panduan MAC untuk diblokir manual di halaman admin router.
+3. Perangkat yang diblokir menampilkan badge merah **🚫 Diblokir** + tombol **🔓 Buka Blokir** untuk restore 1-klik. Semua blokir dilepas otomatis saat server dimatikan.
+
+### Auto-Start Windows
+
+```bat
+Pasang_AutoStart.bat   :: NetGuard berjalan silent tiap login
+Hapus_AutoStart.bat    :: Copot auto-start
+```
 
 ---
 

@@ -274,6 +274,63 @@ def block_device(settings: dict, ip: str, mac: str = "") -> dict:
         return {"ok": False, "message": f"Error: {exc}"}
 
 
+def unblock_device(settings: dict, ip: str, mac: str = "") -> dict:
+    """Hapus firewall drop rule 'NetGuard Block <ip>' via RouterOS API."""
+    host, port, user, pwd = _credentials(settings)
+    if not host or not user or not pwd:
+        return {"ok": False, "message": "Kredensial MikroTik belum lengkap."}
+    if not ip:
+        return {"ok": False, "message": "IP perangkat tidak diketahui."}
+
+    comment = f"NetGuard Block {ip}" + (f" ({mac})" if mac else "")
+    try:
+        with RouterOSClient(host, port) as client:
+            ok, msg = client.login(user, pwd)
+            if not ok:
+                return {"ok": False, "message": f"Login gagal: {msg}"}
+
+            ok_chk, replies, _ = client.run(
+                ["/ip/firewall/filter/print", f"?comment={comment}"]
+            )
+            rule_ids = []
+            if ok_chk:
+                for r in replies:
+                    rid = next((w.split("=", 1)[1] for w in r
+                                if w.startswith("=.id=")), "")
+                    if rid:
+                        rule_ids.append(rid)
+            if not rule_ids:
+                # Coba pencocokan longgar berdasarkan prefix komentar
+                ok_chk2, replies2, _ = client.run(
+                    ["/ip/firewall/filter/print", f"?comment=NetGuard Block {ip}"]
+                )
+                if ok_chk2:
+                    for r in replies2:
+                        rid = next((w.split("=", 1)[1] for w in r
+                                    if w.startswith("=.id=")), "")
+                        if rid:
+                            rule_ids.append(rid)
+
+            if not rule_ids:
+                return {"ok": True, "already": True,
+                        "message": f"Tidak ada rule blokir aktif untuk {ip}."}
+
+            for rid in rule_ids:
+                ok_del, _r, err = client.run(["/ip/firewall/filter/remove", f"=.id={rid}"])
+                if not ok_del:
+                    return {"ok": False,
+                            "message": f"Gagal menghapus rule {rid}: {err}"}
+            return {
+                "ok": True,
+                "message": f"Blokir untuk {ip} dibuka — rule firewall dihapus dari MikroTik.",
+            }
+    except (OSError, ConnectionError, TimeoutError) as exc:
+        return {"ok": False, "message": f"Tidak dapat terhubung ke router {host}:{port} — {exc}"}
+    except Exception as exc:
+        logger.error("Unblock device via MikroTik error: %s", exc)
+        return {"ok": False, "message": f"Error: {exc}"}
+
+
 def unblock_hint(settings: dict) -> str:
     """Petunjuk membuka blokir manual via API (untuk masa depan)."""
     return "Blokir dibuat via rule firewall 'chain=forward action=drop'. Hapus rule dengan comment 'NetGuard Block <ip>' di /ip firewall filter."

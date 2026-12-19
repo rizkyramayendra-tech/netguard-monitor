@@ -459,6 +459,143 @@ def _probe_unclassified(devices: List[Dict], gateway_ip: Optional[str]) -> None:
             if refined:
                 logger.debug("Port probe %s -> %s (%s)", d["ip"], refined, sorted(open_ports))
                 d["device_type"] = refined
+            d["open_ports"] = sorted(open_ports)
+
+
+# ---------------------------------------------------------------------
+# Pengukuran Latency Hybrid (TCP RTT + ICMP fallback)
+# ---------------------------------------------------------------------
+# Port umum yang merespons pada HP/router modern walau ICMP di-drop.
+# 62078 = Apple (iOS lockdownd), 5555 = Android ADB, 8008/8009 = Cast,
+# 5353 = mDNS, 9100 = printer, 445/135/139 = Windows, 80/443/22/8080 umum.
+_LATENCY_PORTS = (62078, 5555, 8008, 8009, 5353, 80, 443, 22, 8080, 445, 9100)
+_TCP_PROBE_TIMEOUT = 0.7
+
+
+def _tcp_probe_timed(ip: str, port: int, timeout: float = _TCP_PROBE_TIMEOUT) -> Optional[float]:
+    """Connect TCP ke (ip,port), ukur RTT handshake dalam milidetik."""
+    try:
+        t0 = time.perf_counter()
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.settimeout(timeout)
+            if sock.connect_ex((ip, port)) == 0:
+                return (time.perf_counter() - t0) * 1000.0
+    except OSError:
+        pass
+    return None
+
+
+def _icmp_quick_ping(ip: str, timeout_ms: int = 800) -> Optional[float]:
+    """Ping 1 paket cepat via subprocess OS; return ms atau None."""
+    try:
+        if platform.system() == "Windows":
+            cmd = ["ping", "-n", "1", "-w", str(timeout_ms), ip]
+        else:
+            cmd = ["ping", "-c", "1", "-W", str(max(1, timeout_ms // 1000)), ip]
+        out = subprocess.run(cmd, capture_output=True, text=True,
+                             timeout=4).stdout or ""
+        m = re.search(r"time[=<](\d+(?:\.\d+)?)\s*ms", out)
+        if m:
+            return float(m.group(1))
+        m = re.search(r"(?:min/avg/max|rtt)[^=]*=\s*[\d.]+/([\d.]+)/", out)
+        if m:
+            return float(m.group(1))
+    except Exception:
+        pass
+    return None
+
+
+def probe_device_latency(ip: str) -> Dict:
+    """Ukur latency hybrid satu perangkat.
+
+    Strategi: probe TCP paralel ke port umum (RTT handshake) — akurat
+    untuk HP/router yang memblokir ICMP. Jika semua port gagal, fallback
+    ke ping ICMP 1 paket. Return {"latency_ms": float|None,
+    "open_ports": [int,...]}.
+    """
+    result: Dict = {"latency_ms": None, "open_ports": []}
+    if not ip:
+        return result
+
+    rtts: Dict[int, float] = {}
+    ports = list(_LATENCY_PORTS)
+    workers = min(16, len(ports))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = {pool.submit(_tcp_probe_timed, ip, p): p for p in ports}
+        for fut in as_completed(futures):
+            rtt = fut.result()
+            if rtt is not None:
+                rtts[futures[fut]] = rtt
+
+    if rtts:
+        result["latency_ms"] = round(min(rtts.values()), 1)
+        result["open_ports"] = sorted(rtts.keys())
+        return result
+
+    # Semua port TCP gagal -> coba ICMP ping cepat
+    icmp = _icmp_quick_ping(ip)
+    if icmp is not None:
+        result["latency_ms"] = round(icmp, 1)
+    return result
+
+
+# ---------------------------------------------------------------------
+# Fingerprint OS / Brand Perangkat
+# ---------------------------------------------------------------------
+def fingerprint_device(
+    device_type: str,
+    hostname: str,
+    vendor: str = "",
+    open_ports=None,
+    is_private: bool = False,
+) -> str:
+    """Tentukan label OS/brand perangkat (Bahasa Indonesia).
+
+    Sinyal: port signature -> hostname -> vendor OUI -> device_type.
+    """
+    ports = set(open_ports or ())
+    h = (hostname or "").lower()
+    v = (vendor or "").lower()
+
+    # --- Port signature sangat khas -----------------------------------
+    if 62078 in ports:                       # Apple iOS device sync
+        return "Perangkat Apple (iOS)"
+    if 5555 in ports or h.startswith("android"):
+        return "Perangkat Android"
+    if ports & {445, 135, 139} or h.startswith(("desktop-", "laptop-", "desk-", "win-")):
+        return "PC Windows"
+    if "macbook" in h or "imac" in h or h.startswith("mac-"):
+        return "Apple Mac (macOS)"
+
+    # --- Hostname ------------------------------------------------------
+    if "iphone" in h or "ipad" in h:
+        return "Perangkat Apple (iOS)"
+    if "android" in h or any(k in h for k in ("redmi", "poco", "galaxy s", "oppo", "vivo", "realme", "infinix", "tecno")):
+        return "Perangkat Android"
+
+    # --- Vendor + tipe -------------------------------------------------
+    if "apple" in v and device_type == "phone":
+        return "Perangkat Apple (iOS)"
+    if device_type == "tv" and ("android" in h or ports & {8008, 8009}):
+        return "Smart TV Android / Chromecast"
+    if device_type == "tv":
+        return "Smart TV / Streaming Box"
+
+    labels = {
+        "router": "Router / Gateway",
+        "repeater": "WiFi Repeater / Access Point",
+        "phone": "Smartphone / HP",
+        "pc": "Laptop / PC",
+        "cctv": "Kamera CCTV",
+        "printer": "Printer",
+        "console": "Konsol Game",
+        "iot": "Perangkat Smart Home (IoT)",
+    }
+    if device_type in labels:
+        return labels[device_type]
+    if is_private:
+        return "Smartphone (Private MAC)"
+    return "Perangkat Lainnya"
 
 
 # ---------------------------------------------------------------------
