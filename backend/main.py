@@ -21,6 +21,7 @@ import logging
 import threading
 import time
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
@@ -35,6 +36,7 @@ from agent import config
 from agent import diagnostics as diag
 from agent import ids as ids_module
 from agent import notifier
+from agent import router_control
 from agent import scanner
 from agent import wol
 from backend import database as db_mod
@@ -89,6 +91,12 @@ DEFAULT_SETTINGS: Dict = {
     "telegram_token": "",
     "telegram_chat_id": "",
     "scan_interval": config.SCAN_INTERVAL,
+    "router_mode": "standard",          # standard | mikrotik
+    "router_url": "",                   # URL login router standar
+    "router_ip": "",                    # IP API MikroTik
+    "router_api_port": 8728,
+    "router_username": "",
+    "router_password": "",
 }
 
 _settings: Dict = dict(DEFAULT_SETTINGS)
@@ -233,6 +241,8 @@ def _save_devices(devices: List[Dict], known_macs: Dict[str, str]) -> List[Dict]
     """
     new_devices: List[Dict] = []
     local_ip, local_mac = _local_identity()
+    # Gateway selalu dipercaya agar tidak pernah memicu alert palsu
+    gw_ip = scanner.detect_gateway()
     try:
         with db_mod.db_session() as session:
             for dev in devices:
@@ -241,6 +251,7 @@ def _save_devices(devices: List[Dict], known_macs: Dict[str, str]) -> List[Dict]
                     (local_ip and dev["ip"] == local_ip)
                     or (local_mac and local_mac != "00:00:00:00:00:00" and mac == local_mac)
                 )
+                is_gateway = bool(gw_ip and dev["ip"] == gw_ip)
                 existing = session.query(Device).filter(Device.mac == mac).first()
                 if existing:
                     existing.ip = dev["ip"]
@@ -251,7 +262,12 @@ def _save_devices(devices: List[Dict], known_macs: Dict[str, str]) -> List[Dict]
                     )
                     existing.last_seen = datetime.now(timezone.utc)
                 else:
-                    status = "Perangkat Utama (Server)" if is_local else "Perangkat Asing"
+                    if is_local:
+                        status = "Perangkat Utama (Server)"
+                    elif is_gateway:
+                        status = "Perangkat Dikenal"  # Gateway = infrastruktur tepercaya
+                    else:
+                        status = "Perangkat Asing"
                     row = Device(
                         mac=mac,
                         ip=dev["ip"],
@@ -263,7 +279,7 @@ def _save_devices(devices: List[Dict], known_macs: Dict[str, str]) -> List[Dict]
                     )
                     session.add(row)
                     session.flush()
-                    if not is_local:
+                    if status == "Perangkat Asing":
                         entry = dict(dev)
                         entry["is_new"] = True
                         entry["status"] = "Perangkat Asing"
@@ -337,6 +353,66 @@ def _save_speedtest(result: Dict) -> int:
         return 0
 
 
+def _cleanup_infra_alerts() -> None:
+    """Hapus alert palsu lama yang melibatkan gateway/host lokal."""
+    try:
+        infra_ips = set()
+        gw = scanner.detect_gateway()
+        if gw:
+            infra_ips.add(gw)
+        local_ip, _ = _local_identity()
+        if local_ip:
+            infra_ips.add(local_ip)
+        if not infra_ips:
+            return
+        with db_mod.db_session() as session:
+            deleted = (
+                session.query(Alert)
+                .filter(Alert.attacker_ip.in_(infra_ips))
+                .delete(synchronize_session=False)
+            )
+            if deleted:
+                logger.info("Membersihkan %d alert palsu infrastruktur lama", deleted)
+    except Exception as exc:
+        logger.debug("Cleanup alert infrastruktur gagal: %s", exc)
+
+
+def _quality_label(latency_ms) -> str:
+    """Label kualitas koneksi berdasarkan latency (ms)."""
+    if latency_ms is None:
+        return ""
+    if latency_ms <= 15:
+        return "Sangat Cepat"
+    if latency_ms <= 50:
+        return "Stabil"
+    if latency_ms <= 100:
+        return "Cukup"
+    return "Lambat"
+
+
+def _measure_device_latencies(devices: List[Dict]) -> None:
+    """Ukur latency live tiap perangkat online (ping 1x, paralel)."""
+    targets = [d for d in devices if d.get("is_online") and d.get("ip")]
+    if not targets:
+        return
+
+    def _ping_one(d):
+        try:
+            return d, diag.ping_target("dev", d["ip"], count=1)
+        except Exception:
+            return d, None
+
+    workers = min(24, len(targets))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for d, result in pool.map(_ping_one, targets):
+            if result and result.reachable and result.latency_ms is not None:
+                d["latency_ms"] = round(result.latency_ms)
+                d["quality"] = _quality_label(d["latency_ms"])
+            else:
+                d["latency_ms"] = None
+                d["quality"] = "Tidak Terjangkau"
+
+
 def _notify_new_devices(new_devices: List[Dict]) -> None:
     """Tangani perangkat asing yang baru terdeteksi.
 
@@ -374,6 +450,7 @@ def _perform_scan() -> List[Dict]:
     result = scanner.scan_and_classify(known_macs)
     new_devices = _save_devices(result.get("all", []), known_macs)
     merged = _merged_devices(result.get("all", []))
+    _measure_device_latencies(merged)
     with _state_lock:
         global _devices_cache
         _devices_cache = merged
@@ -406,6 +483,7 @@ async def scan_loop() -> None:
 
             # Bangun daftar device final untuk cache (gabung DB + hasil scan)
             merged = await loop.run_in_executor(None, _merged_devices, all_devices)
+            await loop.run_in_executor(None, _measure_device_latencies, merged)
             with _state_lock:
                 global _devices_cache
                 _devices_cache = merged
@@ -757,6 +835,7 @@ async def lifespan(app: FastAPI):
     logger.info("=== NetGuard Monitor memulai ===")
     db_mod.init_db()
     _load_settings()
+    _cleanup_infra_alerts()
     logger.info("Database siap: %s", config.DATABASE_URL)
 
     # Inisialisasi antrian event WebSocket & loop referensi
@@ -1084,6 +1163,13 @@ async def api_get_settings():
             _settings.get("telegram_token") and _settings.get("telegram_chat_id")
         ),
         "scan_interval": _settings.get("scan_interval", config.SCAN_INTERVAL),
+        "router_mode": _settings.get("router_mode", "standard"),
+        "router_url": _settings.get("router_url", ""),
+        "router_ip": _settings.get("router_ip", ""),
+        "router_api_port": _settings.get("router_api_port", 8728),
+        "router_username": _settings.get("router_username", ""),
+        "router_password": _settings.get("router_password", ""),
+        "mikrotik_configured": router_control.mikrotik_configured(_settings),
     }
 
 
@@ -1213,6 +1299,97 @@ async def api_device_audit(device_id: int):
         return result
     except Exception as exc:
         logger.error("Audit port gagal: %s", exc)
+        return {"ok": False, "error": str(exc)}
+
+
+# ---------------------------------------------------------------------
+# Pengaturan Router (Standar / MikroTik)
+# ---------------------------------------------------------------------
+class RouterSetting(BaseModel):
+    mode: str = "standard"                 # standard | mikrotik
+    gateway_url: str = ""
+    router_ip: str = ""
+    api_port: int = 8728
+    username: str = ""
+    password: str = ""
+
+
+@app.post("/api/settings/router")
+async def api_set_router(payload: RouterSetting):
+    """Simpan pengaturan router (mode standar / MikroTik)."""
+    loop = asyncio.get_event_loop()
+
+    def _apply():
+        mode = payload.mode.strip().lower()
+        _settings["router_mode"] = "mikrotik" if mode == "mikrotik" else "standard"
+        _settings["router_url"] = payload.gateway_url.strip()
+        _settings["router_ip"] = payload.router_ip.strip()
+        try:
+            _settings["router_api_port"] = int(payload.api_port) or 8728
+        except (TypeError, ValueError):
+            _settings["router_api_port"] = 8728
+        _settings["router_username"] = payload.username.strip()
+        _settings["router_password"] = payload.password
+        _save_settings()
+
+    await loop.run_in_executor(None, _apply)
+    return {
+        "ok": True,
+        "mode": _settings["router_mode"],
+        "mikrotik_configured": router_control.mikrotik_configured(_settings),
+    }
+
+
+@app.post("/api/settings/router/test")
+async def api_test_router():
+    """Uji koneksi login ke RouterOS MikroTik."""
+    loop = asyncio.get_event_loop()
+    result = await loop.run_in_executor(None, router_control.test_connection, _settings)
+    return result
+
+
+# ---------------------------------------------------------------------
+# Blokir perangkat via router
+# ---------------------------------------------------------------------
+@app.post("/api/devices/{device_id}/block")
+async def api_device_block(device_id: int):
+    """Blokir perangkat: otomatis via MikroTik API, atau panduan MAC
+    untuk router standar (frontend menyalin MAC & membuka halaman admin)."""
+    loop = asyncio.get_event_loop()
+
+    def _get_dev():
+        with db_mod.db_session() as session:
+            dev = session.query(Device).filter(Device.id == device_id).first()
+            if not dev:
+                return None
+            return dev.ip, dev.mac
+
+    try:
+        info = await loop.run_in_executor(None, _get_dev)
+        if info is None:
+            return {"ok": False, "error": "Perangkat tidak ditemukan"}
+        ip, mac = info
+
+        if router_control.mikrotik_configured(_settings):
+            result = await loop.run_in_executor(
+                None, router_control.block_device, _settings, ip, mac
+            )
+            result["mode"] = "mikrotik"
+            return result
+
+        # Mode router standar -> kembalikan data untuk bantuan manual
+        gw = scanner.detect_gateway() or ""
+        router_url = _settings.get("router_url") or (f"http://{gw}" if gw else "")
+        return {
+            "ok": True,
+            "mode": "standard",
+            "ip": ip,
+            "mac": mac,
+            "router_url": router_url,
+            "message": "Salin alamat MAC perangkat lalu tempel di halaman admin router untuk memblokirnya.",
+        }
+    except Exception as exc:
+        logger.error("Block device gagal: %s", exc)
         return {"ok": False, "error": str(exc)}
 
 
