@@ -336,14 +336,20 @@ def _merged_devices(scanned: List[Dict]) -> List[Dict]:
                 "hostname": dev.get("hostname", ""),
                 "vendor": dev.get("vendor", ""),
                 "status": status,
+                "alias": (row or {}).get("alias", ""),
                 "last_seen": dev.get("last_seen", ""),
                 "is_new": status == "Perangkat Asing",
+                "is_online": True,
+                "device_type": dev.get("device_type", "other"),
+                "is_private_mac": dev.get("is_private_mac", False),
             }
         )
         merged[mac] = entry
-    # Sertakan perangkat DB yang tidak muncul di scan terakhir
+    # Sertakan perangkat DB yang tidak muncul di scan terakhir (offline)
     for mac, row in db_map.items():
         if mac not in merged:
+            row = dict(row)
+            row["is_online"] = False
             merged[mac] = row
     return sorted(merged.values(), key=lambda d: d.get("ip", ""))
 
@@ -726,6 +732,31 @@ async def api_ping_history():
         return {
             "latency_history": {k: list(v) for k, v in _latency_history.items()}
         }
+
+
+@app.delete("/api/alerts")
+async def api_clear_alerts(all: bool = False):
+    """Bersihkan log peringatan.
+
+    Default: hapus hanya alert simulasi/uji (kind='test').
+    ?all=true : hapus seluruh riwayat alert.
+    """
+    loop = asyncio.get_event_loop()
+
+    def _do_clear():
+        with db_mod.db_session() as session:
+            query = session.query(Alert)
+            if not all:
+                query = query.filter(Alert.kind == "test")
+            count = query.delete(synchronize_session=False)
+            return count
+
+    try:
+        count = await loop.run_in_executor(None, _do_clear)
+        return {"ok": True, "deleted": count}
+    except Exception as exc:
+        logger.error("Gagal membersihkan alerts: %s", exc)
+        return {"ok": False, "error": str(exc)}
 
 
 # ---------------------------------------------------------------------

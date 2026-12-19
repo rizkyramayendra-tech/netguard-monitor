@@ -32,7 +32,7 @@ def _print_banner() -> None:
     banner = r"""
     ╔══════════════════════════════════════════════════════════╗
     ║                                                          ║
-    ║              🛡️  NETGUARD MONITOR  v1.0                   ║
+    ║              🛡️  NETGUARD MONITOR  v3.0                   ║
     ║        Network Security & Diagnostics Dashboard          ║
     ║                                                          ║
     ╚══════════════════════════════════════════════════════════╝

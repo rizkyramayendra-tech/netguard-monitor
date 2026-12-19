@@ -235,6 +235,117 @@ def ping_sweep_devices(subnet: str, max_hosts: int = 254) -> List[Dict]:
 
 
 # ---------------------------------------------------------------------
+# Deteksi Private MAC & Klasifikasi Perangkat
+# ---------------------------------------------------------------------
+def is_private_mac(mac: str) -> bool:
+    """Deteksi MAC lokal-diadministrasikan (randomized MAC).
+
+    Android & iOS modern menggunakan MAC acak dengan bit
+    "locally administered" (0x02) pada oktet pertama — karakter hex
+    kedua bernilai 2, 6, A, atau E.
+    """
+    try:
+        first = int(mac.split(":")[0], 16)
+        return bool(first & 0x02)
+    except (ValueError, IndexError):
+        return False
+
+
+def classify_device(
+    ip: str,
+    hostname: str,
+    gateway_ip: Optional[str] = None,
+    is_private: bool = False,
+) -> str:
+    """Klasifikasikan tipe perangkat: router|phone|pc|tv|other."""
+    if gateway_ip and ip == gateway_ip:
+        return "router"
+    h = (hostname or "").lower()
+    if is_private or any(k in h for k in ("android", "iphone", "ipad", "phone", "mobile")):
+        return "phone"
+    if any(k in h for k in ("tv", "samsung", "lg webos", "webos", "bravia", "roku", "fire tv", "android tv")):
+        return "tv"
+    if any(k in h for k in ("desktop", "laptop", "notebook", "pc-", "windows", "thinkpad", "macbook", "imac")):
+        return "pc"
+    return "other"
+
+
+# ---------------------------------------------------------------------
+# Resolusi hostname paralel (reverse DNS + NetBIOS)
+# ---------------------------------------------------------------------
+def _nbtstat_name(ip: str) -> str:
+    """Cari nama NetBIOS host via `nbtstat -A` (Windows saja)."""
+    if platform.system() != "Windows":
+        return ""
+    try:
+        out = subprocess.check_output(
+            ["nbtstat", "-A", ip], text=True, stderr=subprocess.DEVNULL, timeout=4
+        )
+        # Baris tabel nama: "<00>  UNIQUE      Registered" -> nama di kolom pertama
+        for line in out.splitlines():
+            m = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9_\- ]{0,14})\s+<00>\s+UNIQUE", line)
+            if m:
+                name = m.group(1).strip()
+                if name and name.upper() not in ("WORKGROUP", "MSBROWSE"):
+                    return name
+    except Exception:
+        pass
+    return ""
+
+
+def _resolve_hostname_parallel(ip: str, current: str) -> str:
+    """Perkaya hostname: pertahankan hasil lama, fallback ke NetBIOS."""
+    if current:
+        return current
+    # Coba NetBIOS dulu (cepat di LAN Windows), lalu reverse DNS
+    name = _nbtstat_name(ip)
+    if name:
+        return name
+    return _resolve_hostname(ip)
+
+
+def enrich_devices(devices: List[Dict], gateway_ip: Optional[str] = None) -> List[Dict]:
+    """Perkaya setiap perangkat secara paralel:
+
+    - hostname (NetBIOS/reverse DNS)
+    - deteksi Private MAC (HP modern)
+    - klasifikasi device_type (router/phone/pc/tv/other)
+    - label vendor untuk Private MAC tanpa vendor dikenal
+    """
+    if not devices:
+        return devices
+
+    workers = min(32, len(devices))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = {
+            pool.submit(
+                _resolve_hostname_parallel, d["ip"], d.get("hostname", "")
+            ): d
+            for d in devices
+        }
+        for fut in as_completed(futures):
+            d = futures[fut]
+            try:
+                d["hostname"] = fut.result()
+            except Exception:
+                pass
+
+    for d in devices:
+        mac = d.get("mac", "")
+        private = is_private_mac(mac) if mac != "00:00:00:00:00:00" else False
+        vendor = d.get("vendor", "")
+        if private and vendor in ("", "Vendor Tidak Diketahui"):
+            vendor = "Perangkat Mobile (Private MAC)"
+        d["vendor"] = vendor
+        d["is_private_mac"] = private
+        d["device_type"] = classify_device(
+            d["ip"], d.get("hostname", ""), gateway_ip=gateway_ip, is_private=private
+        )
+
+    return devices
+
+
+# ---------------------------------------------------------------------
 # ARP Scan utama
 # ---------------------------------------------------------------------
 def _warn_privileges() -> None:
@@ -330,6 +441,12 @@ def arp_scan(subnet: Optional[str] = None, timeout: int = 3) -> List[Dict]:
         for dev in devices:
             if dev["ip"] == gw and not dev.get("hostname"):
                 dev["hostname"] = "Router/Gateway"
+
+    # Perkaya: hostname paralel, Private MAC, klasifikasi tipe perangkat
+    try:
+        devices = enrich_devices(devices, gateway_ip=gw)
+    except Exception as exc:
+        logger.warning("Enrich devices gagal: %s", exc)
 
     logger.info(
         "Scan %s selesai: %d perangkat (scapy=%s)", subnet, len(devices), scapy_ok

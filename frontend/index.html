@@ -17,6 +17,8 @@
     body { font-family: 'Segoe UI', system-ui, sans-serif; }
     .pulse-dot { animation: pulse 1.6s ease-in-out infinite; }
     @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
+    .pulse-ring { animation: ring 1.8s ease-out infinite; }
+    @keyframes ring { 0% { box-shadow: 0 0 0 0 rgba(52,211,153,.5);} 70% { box-shadow: 0 0 0 6px rgba(52,211,153,0);} 100% { box-shadow: 0 0 0 0 rgba(52,211,153,0);} }
     .fade-in { animation: fadeIn .35s ease-out; }
     @keyframes fadeIn { from { opacity: 0; transform: translateY(4px);} to { opacity:1; transform:none;} }
     .spinner { width: 18px; height: 18px; border: 2px solid rgba(255,255,255,.3); border-top-color: #fff; border-radius: 50%; animation: spin .8s linear infinite; display:inline-block; vertical-align: middle; }
@@ -39,23 +41,45 @@
           </svg>
         </div>
         <div>
-          <h1 class="text-lg font-bold leading-tight">NetGuard Monitor <span class="text-xs align-middle px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400">v2.0</span></h1>
+          <h1 class="text-lg font-bold leading-tight">NetGuard Monitor <span class="text-xs align-middle px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400">v3.0</span></h1>
           <p class="text-xs text-slate-400">Dasbor Keamanan &amp; Diagnostik Jaringan</p>
         </div>
       </div>
       <div class="flex items-center gap-3">
         <span id="ws-status" class="text-xs px-2 py-1 rounded-full bg-slate-800 text-slate-400">Menghubungkan...</span>
-        <span id="clock" class="text-xs text-slate-400 font-mono"></span>
+        <span id="clock" class="text-xs text-slate-400 font-mono hidden sm:inline"></span>
       </div>
     </div>
   </header>
 
   <main class="max-w-7xl mx-auto px-4 py-6 space-y-6">
 
+    <!-- ===================== KPI STRIP ===================== -->
+    <section class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div class="rounded-xl border border-slate-800 bg-slate-900 p-4">
+        <p class="text-xs text-slate-400 uppercase tracking-wide">Perangkat Aktif</p>
+        <p class="mt-1 flex items-center gap-2">
+          <span id="kpi-active-dot" class="w-2.5 h-2.5 rounded-full bg-emerald-400 pulse-dot"></span>
+          <span id="kpi-active" class="text-2xl font-bold">0</span>
+        </p>
+      </div>
+      <div class="rounded-xl border border-slate-800 bg-slate-900 p-4">
+        <p class="text-xs text-slate-400 uppercase tracking-wide">Perangkat Asing</p>
+        <p class="mt-1"><span id="kpi-asing" class="text-2xl font-bold text-red-400">0</span></p>
+      </div>
+      <div class="rounded-xl border border-slate-800 bg-slate-900 p-4">
+        <p class="text-xs text-slate-400 uppercase tracking-wide">Ping Internet</p>
+        <p class="mt-1"><span id="kpi-ping" class="text-2xl font-bold">--</span> <span class="text-sm text-slate-400">ms</span></p>
+      </div>
+      <div class="rounded-xl border border-slate-800 bg-slate-900 p-4">
+        <p class="text-xs text-slate-400 uppercase tracking-wide">Download Terakhir</p>
+        <p class="mt-1"><span id="kpi-dl" class="text-2xl font-bold text-emerald-400">--</span> <span class="text-sm text-slate-400">Mbps</span></p>
+      </div>
+    </section>
+
     <!-- ===================== KARTU STATUS ===================== -->
     <section class="grid grid-cols-1 md:grid-cols-3 gap-4">
 
-      <!-- Status Keseluruhan -->
       <div class="rounded-xl border border-slate-800 bg-slate-900 p-5">
         <div class="flex items-center justify-between mb-3">
           <h2 class="text-sm font-semibold text-slate-300 uppercase tracking-wide">Status Jaringan</h2>
@@ -65,7 +89,6 @@
         <p id="overall-detail" class="text-sm text-slate-400 mt-2 leading-relaxed">Sistem sedang melakukan diagnosa awal.</p>
       </div>
 
-      <!-- Router -->
       <div class="rounded-xl border border-slate-800 bg-slate-900 p-5">
         <div class="flex items-center justify-between mb-3">
           <h2 class="text-sm font-semibold text-slate-300 uppercase tracking-wide">Router / Gateway</h2>
@@ -81,7 +104,6 @@
         </p>
       </div>
 
-      <!-- Internet / ISP -->
       <div class="rounded-xl border border-slate-800 bg-slate-900 p-5">
         <div class="flex items-center justify-between mb-3">
           <h2 class="text-sm font-semibold text-slate-300 uppercase tracking-wide">Internet (ISP)</h2>
@@ -101,7 +123,6 @@
     <!-- ===================== GRAFIK + TOMBOL AKSI ===================== -->
     <section class="grid grid-cols-1 lg:grid-cols-3 gap-4">
 
-      <!-- Grafik Latency -->
       <div class="lg:col-span-2 rounded-xl border border-slate-800 bg-slate-900 p-5">
         <div class="flex items-center justify-between mb-4">
           <h2 class="text-sm font-semibold text-slate-300 uppercase tracking-wide">Latensi Jaringan Real-Time</h2>
@@ -116,7 +137,6 @@
         </div>
       </div>
 
-      <!-- Panel Aksi & Speedtest -->
       <div class="rounded-xl border border-slate-800 bg-slate-900 p-5 flex flex-col gap-4">
         <h2 class="text-sm font-semibold text-slate-300 uppercase tracking-wide">Aksi Manual</h2>
 
@@ -138,21 +158,35 @@
       </div>
     </section>
 
-    <!-- ===================== TABEL PERANGKAT + LOG KEAMANAN ===================== -->
+    <!-- ===================== PERANGKAT + LOG KEAMANAN ===================== -->
     <section class="grid grid-cols-1 lg:grid-cols-2 gap-4">
 
-      <!-- Tabel Perangkat -->
+      <!-- Daftar Perangkat -->
       <div class="rounded-xl border border-slate-800 bg-slate-900 p-5">
-        <div class="flex items-center justify-between mb-4">
+        <div class="flex items-center justify-between mb-3">
           <h2 class="text-sm font-semibold text-slate-300 uppercase tracking-wide">
             Perangkat Terhubung <span id="device-count" class="text-emerald-400">(0)</span>
           </h2>
-          <span class="text-xs text-slate-500">Klik nama untuk memberi alias</span>
         </div>
-        <div class="overflow-x-auto max-h-[28rem] overflow-y-auto">
+
+        <!-- Pencarian & Filter -->
+        <div class="flex flex-col sm:flex-row gap-2 mb-4">
+          <input id="device-search" type="text" placeholder="🔍 Cari nama, IP, atau MAC..."
+            class="flex-1 px-3 py-2 rounded-lg bg-slate-800/70 border border-slate-700 text-sm placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+            oninput="applyDeviceFilter()" />
+          <div class="flex gap-1.5">
+            <button onclick="setFilter('all')" id="pill-all" class="pill px-3 py-2 rounded-lg text-xs font-semibold bg-emerald-500/20 border border-emerald-500/40 text-emerald-300">Semua</button>
+            <button onclick="setFilter('online')" id="pill-online" class="pill px-3 py-2 rounded-lg text-xs font-semibold bg-slate-800 border border-slate-700 text-slate-400">Aktif</button>
+            <button onclick="setFilter('asing')" id="pill-asing" class="pill px-3 py-2 rounded-lg text-xs font-semibold bg-slate-800 border border-slate-700 text-slate-400">Asing</button>
+          </div>
+        </div>
+
+        <!-- Tabel Desktop -->
+        <div class="hidden md:block overflow-x-auto max-h-[30rem] overflow-y-auto">
           <table class="w-full text-sm">
             <thead class="sticky top-0 bg-slate-900 z-10">
               <tr class="text-left text-xs text-slate-400 uppercase tracking-wide border-b border-slate-800">
+                <th class="py-2 pr-2 w-8"></th>
                 <th class="py-2 pr-2">IP</th>
                 <th class="py-2 pr-2">Nama / Vendor</th>
                 <th class="py-2 pr-2">Status</th>
@@ -161,9 +195,14 @@
               </tr>
             </thead>
             <tbody id="device-table" class="divide-y divide-slate-800/60">
-              <tr><td colspan="5" class="py-6 text-center text-slate-500">Memuat data perangkat...</td></tr>
+              <tr><td colspan="6" class="py-6 text-center text-slate-500">Memuat data perangkat...</td></tr>
             </tbody>
           </table>
+        </div>
+
+        <!-- Kartu Mobile -->
+        <div id="device-cards" class="md:hidden space-y-3 max-h-[30rem] overflow-y-auto pr-1">
+          <p class="text-sm text-slate-500 py-6 text-center">Memuat data perangkat...</p>
         </div>
       </div>
 
@@ -171,10 +210,16 @@
       <div class="rounded-xl border border-slate-800 bg-slate-900 p-5">
         <div class="flex items-center justify-between mb-4">
           <h2 class="text-sm font-semibold text-slate-300 uppercase tracking-wide">Log Keamanan &amp; Peringatan</h2>
-          <button onclick="testAlert()"
-            class="text-xs px-3 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 hover:bg-amber-500/25 transition">
-            🧪 Simulasi Peringatan
-          </button>
+          <div class="flex gap-2">
+            <button onclick="clearTestAlerts()"
+              class="text-xs px-3 py-1.5 rounded-lg bg-slate-700/50 border border-slate-600/50 text-slate-300 hover:bg-slate-700 transition">
+              🧹 Bersihkan Log
+            </button>
+            <button onclick="testAlert()"
+              class="text-xs px-3 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 hover:bg-amber-500/25 transition">
+              🧪 Simulasi Peringatan
+            </button>
+          </div>
         </div>
         <div id="alert-log" class="space-y-2 max-h-[24rem] overflow-y-auto pr-1">
           <p class="text-sm text-slate-500 py-6 text-center">Belum ada peringatan. Sistem IDS aktif memantau ARP spoofing &amp; SYN flood.</p>
@@ -183,7 +228,7 @@
     </section>
 
     <footer class="text-center text-xs text-slate-600 pb-6">
-      NetGuard Monitor v2.0 &copy; 2026 — Agent + Backend + Frontend terpadu. Data tersimpan lokal di SQLite.
+      NetGuard Monitor v3.0 &copy; 2026 — Agent + Backend + Frontend terpadu. Data tersimpan lokal di SQLite.
     </footer>
   </main>
 
@@ -195,6 +240,8 @@
   let ws = null;
   let reconnectTimer = null;
   let devicesCache = [];
+  let deviceFilter = 'all';
+  let deviceQuery = '';
 
   const statusLabels = {
     ok:      { text: 'Normal',            cls: 'text-emerald-400', dot: 'bg-emerald-400' },
@@ -202,6 +249,16 @@
     critical:{ text: 'Bermasalah',        cls: 'text-red-400',     dot: 'bg-red-400' },
     unknown: { text: 'Tidak Diketahui',   cls: 'text-slate-400',   dot: 'bg-slate-500' },
   };
+
+  // Ikon SVG per tipe perangkat
+  const DEVICE_ICONS = {
+    router: `<svg class="w-5 h-5 text-emerald-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8.25 3v1.5M4.5 8.25H3m18 0h-1.5M4.5 12H3m18 0h-1.5m-15 3.75H3m18 0h-1.5M8.25 19.5V21M12 3v1.5m0 15V21m3.75-18v1.5m0 15V21m-9-1.5h10.5a2.25 2.25 0 0 0 2.25-2.25V6.75a2.25 2.25 0 0 0-2.25-2.25H6.75A2.25 2.25 0 0 0 4.5 6.75v10.5a2.25 2.25 0 0 0 2.25 2.25Z"/></svg>`,
+    phone:  `<svg class="w-5 h-5 text-sky-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10.5 1.5H8.25A2.25 2.25 0 0 0 6 3.75v16.5a2.25 2.25 0 0 0 2.25 2.25h7.5A2.25 2.25 0 0 0 18 20.25V3.75a2.25 2.25 0 0 0-2.25-2.25H13.5m-3 0V3h3V1.5m-3 0h3m-3 18.75h3"/></svg>`,
+    pc:     `<svg class="w-5 h-5 text-violet-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 17.25v1.007a3 3 0 0 1-.879 2.122L7.5 21h9l-.621-.621A3 3 0 0 1 15 18.257V17.25m6-12V15a2.25 2.25 0 0 1-2.25 2.25H5.25A2.25 2.25 0 0 1 3 15V5.25m18 0A2.25 2.25 0 0 0 18.75 3H5.25A2.25 2.25 0 0 0 3 5.25m18 0V12a2.25 2.25 0 0 1-2.25 2.25H5.25A2.25 2.25 0 0 1 3 12V5.25"/></svg>`,
+    tv:     `<svg class="w-5 h-5 text-amber-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 20.25h12m-7.5-3v3m3-3v3M3.375 17.25c-.621 0-1.125-.504-1.125-1.125V4.875C2.25 3.839 3.089 3 4.125 3h15.75c1.036 0 1.875.84 1.875 1.875v11.25c0 .621-.504 1.125-1.125 1.125H3.375Z"/></svg>`,
+    other:  `<svg class="w-5 h-5 text-slate-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8.288 15.038a5.25 5.25 0 0 1 7.424 0M5.106 11.856c3.807-3.808 9.98-3.808 13.788 0M1.924 8.674c5.565-5.565 14.587-5.565 20.152 0M12.53 18.22l-.53.53-.53-.53a.75.75 0 0 1 1.06 0Z"/></svg>`,
+  };
+  function deviceIcon(type) { return DEVICE_ICONS[type] || DEVICE_ICONS.other; }
 
   function setDot(id, status) {
     const el = document.getElementById(id);
@@ -258,8 +315,19 @@
 
     updateChart(state.latency_history || {});
     devicesCache = state.devices || [];
+    renderKpi(devicesCache, state.speedtest || {});
     renderDevices(devicesCache);
     renderSpeedtest(state.speedtest || {});
+  }
+
+  function renderKpi(devices, speedtest) {
+    const aktif = devices.filter(d => d.is_online).length;
+    const asing = devices.filter(d => d.status === 'Perangkat Asing').length;
+    document.getElementById('kpi-active').textContent = aktif;
+    document.getElementById('kpi-asing').textContent = asing;
+    document.getElementById('kpi-asing').className = 'text-2xl font-bold ' + (asing > 0 ? 'text-red-400' : 'text-slate-300');
+    const st = speedtest || {};
+    document.getElementById('kpi-dl').textContent = st.download_mbps != null ? st.download_mbps.toFixed(1) : '--';
   }
 
   function renderTarget(prefix, t) {
@@ -274,6 +342,7 @@
     setDot('isp-dot', status);
     document.getElementById('isp-latency').textContent = avgLat != null ? Math.round(avgLat) : '--';
     document.getElementById('isp-loss').textContent = (worstLoss ?? 0).toFixed(0) + '%';
+    document.getElementById('kpi-ping').textContent = avgLat != null ? Math.round(avgLat) : '--';
   }
 
   // ======================================================================
@@ -326,7 +395,7 @@
   }
 
   // ======================================================================
-  // Tabel perangkat + manajemen alias
+  // Filter & render perangkat
   // ======================================================================
   function fmtTime(iso) {
     if (!iso) return '-';
@@ -334,40 +403,112 @@
     catch { return iso; }
   }
 
-  function renderDevices(devices) {
-    document.getElementById('device-count').textContent = `(${devices.length})`;
+  function filteredDevices() {
+    const q = deviceQuery.trim().toLowerCase();
+    return devicesCache.filter(d => {
+      if (deviceFilter === 'online' && !d.is_online) return false;
+      if (deviceFilter === 'asing' && d.status !== 'Perangkat Asing') return false;
+      if (q) {
+        const hay = `${d.ip||''} ${d.mac||''} ${d.hostname||''} ${d.alias||''} ${d.vendor||''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }
+
+  function setFilter(f) {
+    deviceFilter = f;
+    ['all','online','asing'].forEach(k => {
+      const el = document.getElementById('pill-' + k);
+      const active = k === f;
+      el.className = 'pill px-3 py-2 rounded-lg text-xs font-semibold border transition ' +
+        (active ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300' : 'bg-slate-800 border-slate-700 text-slate-400 hover:text-slate-200');
+    });
+    renderDevices(devicesCache);
+  }
+  function applyDeviceFilter() {
+    deviceQuery = document.getElementById('device-search').value;
+    renderDevices(devicesCache);
+  }
+
+  function statusBadge(d) {
+    const isAsing = d.status === 'Perangkat Asing';
+    return isAsing
+      ? '<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-red-500/15 text-red-400 border border-red-500/30 whitespace-nowrap">Perangkat Asing</span>'
+      : '<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 whitespace-nowrap">Dikenal</span>';
+  }
+
+  function onlineDot(d) {
+    return d.is_online
+      ? '<span class="inline-block w-2 h-2 rounded-full bg-emerald-400 pulse-dot" title="Online"></span>'
+      : '<span class="inline-block w-2 h-2 rounded-full bg-slate-600" title="Offline"></span>';
+  }
+
+  function deviceNameCell(d) {
+    const displayName = d.alias || d.hostname || '';
+    return `<div class="min-w-0">
+      <div class="text-xs font-medium text-slate-200 truncate">${esc(displayName || d.vendor || 'Perangkat')}</div>
+      ${d.alias && d.hostname ? `<div class="text-[10px] text-slate-500 truncate">host: ${esc(d.hostname)}</div>` : ''}
+      <div class="text-[10px] text-slate-500 truncate">${esc(d.vendor || '')}</div>
+      <div class="text-[10px] text-slate-500 font-mono truncate">${esc(d.mac || '')}</div>
+      <input class="alias-input w-full text-[11px] text-slate-300 mt-1 px-1 py-0.5 rounded"
+             placeholder="Beri nama..." value="${esc(d.alias || '')}"
+             onchange="saveAlias(${d.id}, this.value)" />
+    </div>`;
+  }
+
+  function actionButtons(d) {
+    const knownBtn = d.status === 'Perangkat Asing'
+      ? `<button onclick="markKnown(${d.id})" class="text-[11px] px-2 py-1 rounded bg-sky-500/15 border border-sky-500/30 text-sky-300 hover:bg-sky-500/25 transition whitespace-nowrap">✓ Tandai Dikenal</button>`
+      : '';
+    return `${knownBtn}
+      <button onclick="deleteDevice(${d.id})" class="text-[11px] px-2 py-1 rounded bg-red-500/10 border border-red-500/25 text-red-300 hover:bg-red-500/20 transition whitespace-nowrap">🗑 Hapus</button>`;
+  }
+
+  function renderDevices(allDevices) {
+    const devices = filteredDevices();
+    document.getElementById('device-count').textContent = `(${devices.length}/${allDevices.length})`;
+
+    // --- Tabel desktop ---
     const tbody = document.getElementById('device-table');
     if (!devices.length) {
-      tbody.innerHTML = '<tr><td colspan="5" class="py-6 text-center text-slate-500">Belum ada perangkat terdeteksi.</td></tr>';
-      return;
-    }
-    tbody.innerHTML = devices.map(d => {
-      const isAsing = d.status === 'Perangkat Asing';
-      const badge = isAsing
-        ? '<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-red-500/15 text-red-400 border border-red-500/30 whitespace-nowrap">Perangkat Asing</span>'
-        : '<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 whitespace-nowrap">Dikenal</span>';
-      const displayName = d.alias || d.hostname || d.vendor || '';
-      const knownBtn = isAsing
-        ? `<button onclick="markKnown(${d.id})" class="text-[11px] px-2 py-1 rounded bg-sky-500/15 border border-sky-500/30 text-sky-300 hover:bg-sky-500/25 transition whitespace-nowrap">✓ Tandai Dikenal</button>`
-        : '';
-      return `<tr class="fade-in">
+      tbody.innerHTML = '<tr><td colspan="6" class="py-6 text-center text-slate-500">Tidak ada perangkat yang cocok.</td></tr>';
+    } else {
+      tbody.innerHTML = devices.map(d => `<tr class="fade-in ${d.is_online ? '' : 'opacity-60'}">
+        <td class="py-2 pr-2">${onlineDot(d)}</td>
         <td class="py-2 pr-2 font-mono text-xs whitespace-nowrap">${esc(d.ip || '-')}</td>
-        <td class="py-2 pr-2">
-          <div class="text-xs font-medium text-slate-200">${esc(displayName || '-')}</div>
-          <div class="text-[10px] text-slate-500 font-mono">${esc(d.mac || '-')}</div>
-          ${d.alias && d.hostname ? `<div class="text-[10px] text-slate-500">host: ${esc(d.hostname)}</div>` : ''}
-          <input class="alias-input w-28 text-[11px] text-slate-300 mt-1 px-1 py-0.5 rounded"
-                 placeholder="Beri nama..." value="${esc(d.alias || '')}"
-                 onchange="saveAlias(${d.id}, this.value)" />
-        </td>
-        <td class="py-2 pr-2">${badge}</td>
+        <td class="py-2 pr-2">${deviceNameCell(d)}</td>
+        <td class="py-2 pr-2">${statusBadge(d)}</td>
         <td class="py-2 pr-2 text-[11px] text-slate-400 whitespace-nowrap">${fmtTime(d.last_seen)}</td>
-        <td class="py-2 whitespace-nowrap">
-          ${knownBtn}
-          <button onclick="deleteDevice(${d.id})" class="text-[11px] px-2 py-1 rounded bg-red-500/10 border border-red-500/25 text-red-300 hover:bg-red-500/20 transition whitespace-nowrap">🗑 Hapus</button>
-        </td>
-      </tr>`;
-    }).join('');
+        <td class="py-2 whitespace-nowrap">${actionButtons(d)}</td>
+      </tr>`).join('');
+    }
+
+    // --- Kartu mobile ---
+    const cards = document.getElementById('device-cards');
+    if (!devices.length) {
+      cards.innerHTML = '<p class="text-sm text-slate-500 py-6 text-center">Tidak ada perangkat yang cocok.</p>';
+    } else {
+      cards.innerHTML = devices.map(d => `<div class="fade-in rounded-xl border ${d.is_online ? 'border-slate-700 bg-slate-800/50' : 'border-slate-800 bg-slate-900 opacity-60'} p-3">
+        <div class="flex items-start gap-3">
+          <div class="mt-0.5 shrink-0">${deviceIcon(d.device_type)}</div>
+          <div class="flex-1 min-w-0">
+            <div class="flex items-center gap-2 flex-wrap">
+              ${onlineDot(d)}
+              <span class="font-mono text-xs text-slate-300">${esc(d.ip || '-')}</span>
+              ${statusBadge(d)}
+            </div>
+            <div class="mt-1 text-xs font-medium text-slate-200 truncate">${esc(d.alias || d.hostname || d.vendor || 'Perangkat')}</div>
+            <div class="text-[10px] text-slate-500 font-mono truncate">${esc(d.mac || '')}${d.vendor ? ' • ' + esc(d.vendor) : ''}</div>
+            <input class="alias-input w-full text-[11px] text-slate-300 mt-1.5 px-1.5 py-1 rounded bg-slate-900/60"
+                   placeholder="Beri nama perangkat..." value="${esc(d.alias || '')}"
+                   onchange="saveAlias(${d.id}, this.value)" />
+            <div class="text-[10px] text-slate-500 mt-1">Terakhir aktif: ${fmtTime(d.last_seen)}</div>
+            <div class="flex gap-2 mt-2 flex-wrap">${actionButtons(d)}</div>
+          </div>
+        </div>
+      </div>`).join('');
+    }
   }
 
   async function saveAlias(id, value) {
@@ -427,6 +568,17 @@
       const data = await res.json();
       (data.alerts || []).forEach(prependAlert);
     } catch (e) { console.warn('Gagal memuat alerts', e); }
+  }
+
+  async function clearTestAlerts() {
+    try {
+      const res = await fetch('/api/alerts', { method: 'DELETE' });
+      const data = await res.json();
+      if (data.ok) {
+        document.getElementById('alert-log').innerHTML =
+          '<p class="text-sm text-slate-500 py-6 text-center">Log uji coba dibersihkan.</p>';
+      }
+    } catch (e) { console.warn('Gagal membersihkan log', e); }
   }
 
   async function testAlert() {
@@ -494,7 +646,7 @@
     try {
       await fetch('/api/scan', { method: 'POST' });
     } catch (e) { console.warn(e); }
-    setTimeout(() => { btn.disabled = false; btn.textContent = '🔄 Scan Ulang Jaringan'; }, 6000);
+    setTimeout(() => { btn.disabled = false; btn.textContent = '🔄 Scan Ulang Jaringan'; }, 8000);
   }
 
   // ======================================================================
@@ -508,7 +660,6 @@
     document.getElementById('clock').textContent = new Date().toLocaleString('id-ID');
   }
 
-  // PWA: daftarkan service worker (opsional, agar bisa "Add to Home Screen")
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('/static/sw.js').catch(() => {});
   }
