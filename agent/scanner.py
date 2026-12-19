@@ -829,7 +829,11 @@ def _warn_privileges() -> None:
             )
 
 
-def arp_scan(subnet: Optional[str] = None, timeout: int = 3) -> List[Dict]:
+def arp_scan(
+    subnet: Optional[str] = None,
+    timeout: int = 3,
+    anomalies: Optional[List[Dict]] = None,
+) -> List[Dict]:
     """Pindai jaringan dan kembalikan daftar perangkat.
 
     Strategi ganda:
@@ -838,14 +842,36 @@ def arp_scan(subnet: Optional[str] = None, timeout: int = 3) -> List[Dict]:
            Windows tanpa Npcap). Hasil keduanya digabung berdasarkan IP.
 
     Setiap item berisi: ip, mac, hostname, vendor, last_seen.
+
+    anomalies (opsional): list yang diisi deteksi keamanan seperti
+    IP conflict (satu IP diklaim 2 MAC berbeda) selama pemindaian.
     """
     subnet = subnet or detect_subnet()
     _warn_privileges()
 
     devices: List[Dict] = []
     seen_ips = set()
+    ip_macs: Dict[str, str] = {}  # ip -> mac (untuk deteksi IP conflict)
     now = datetime.now(timezone.utc).isoformat()
     scapy_ok = False
+
+    def _note_ip_mac(ip: str, mac: str) -> None:
+        """Catat klaim IP->MAC; laporkan konflik bila MAC berbeda."""
+        prev = ip_macs.get(ip)
+        if prev and prev != mac:
+            if anomalies is not None:
+                anomalies.append({
+                    "type": "ip_conflict",
+                    "ip": ip,
+                    "macs": sorted({prev, mac}),
+                    "detail": (
+                        f"Konflik IP terdeteksi: {ip} diklaim oleh "
+                        f"2 alamat MAC berbeda ({prev} vs {mac})."
+                    ),
+                })
+                logger.warning("IP CONFLICT: %s -> %s vs %s", ip, prev, mac)
+        else:
+            ip_macs[ip] = mac
 
     # --- Metode 1: ARP scan Scapy ------------------------------------
     try:
@@ -861,6 +887,7 @@ def arp_scan(subnet: Optional[str] = None, timeout: int = 3) -> List[Dict]:
             for _sent, received in answered:
                 ip = received.psrc
                 mac = received.hwsrc.upper()
+                _note_ip_mac(ip, mac)
                 devices.append(
                     {
                         "ip": ip,
@@ -887,6 +914,9 @@ def arp_scan(subnet: Optional[str] = None, timeout: int = 3) -> List[Dict]:
         sweep = ping_sweep_devices(subnet)
         added = 0
         for dev in sweep:
+            mac = (dev.get("mac") or "").upper()
+            if mac and mac != "00:00:00:00:00:00":
+                _note_ip_mac(dev["ip"], mac)
             if dev["ip"] in seen_ips:
                 continue
             devices.append(dev)
@@ -1169,7 +1199,8 @@ def scan_and_classify(known_macs: Dict[str, str]) -> Dict[str, List[Dict]]:
     Mengembalikan {"known": [...], "unknown": [...]} di mana setiap item
     sudah memiliki kunci 'is_new' dan 'status' berbahasa Indonesia.
     """
-    devices = arp_scan()
+    anomalies: List[Dict] = []
+    devices = arp_scan(anomalies=anomalies)
     known_list: List[Dict] = []
     unknown_list: List[Dict] = []
 
@@ -1184,4 +1215,9 @@ def scan_and_classify(known_macs: Dict[str, str]) -> Dict[str, List[Dict]]:
         else:
             known_list.append(entry)
 
-    return {"known": known_list, "unknown": unknown_list, "all": devices}
+    return {
+        "known": known_list,
+        "unknown": unknown_list,
+        "all": devices,
+        "anomalies": anomalies,
+    }

@@ -104,6 +104,7 @@ DEFAULT_SETTINGS: Dict = {
     "router_username": "",
     "router_password": "",
     "daily_report_enabled": False,     # laporan ringkas harian via Telegram
+    "gateway_mac_baseline": "",        # baseline MAC gateway (deteksi ARP spoofing)
 }
 
 _settings: Dict = dict(DEFAULT_SETTINGS)
@@ -172,6 +173,102 @@ manager = ConnectionManager()
 # ---------------------------------------------------------------------
 # Helper state
 # ---------------------------------------------------------------------
+def _health_score() -> Dict:
+    """Hitung Skor Kesehatan Jaringan 0-100.
+
+    Faktor: latency & packet loss target diagnostik (router/ISP),
+    jumlah perangkat asing online, dan kondisi gateway.
+    """
+    with _state_lock:
+        diag_data = dict(_diagnostics_cache)
+        devices = list(_devices_cache)
+
+    score = 100
+    reasons = []
+
+    targets = diag_data.get("targets", {})
+    if targets:
+        unreachable = 0
+        for name, t in targets.items():
+            if not t.get("reachable"):
+                unreachable += 1
+                continue
+            lat = t.get("latency_ms")
+            loss = t.get("packet_loss") or 0
+            if lat is not None:
+                if lat > 150:
+                    score -= 10
+                    reasons.append("latency tinggi")
+                elif lat > 80:
+                    score -= 5
+            if loss > 20:
+                score -= 12
+                reasons.append("packet loss tinggi")
+            elif loss > 5:
+                score -= 5
+        if unreachable:
+            score -= 25 * unreachable
+            reasons.append(f"{unreachable} target tidak terjangkau")
+    else:
+        score -= 10  # belum ada data diagnostik
+        reasons.append("diagnostik belum tersedia")
+
+    unknown_online = [
+        d for d in devices
+        if d.get("is_online") and d.get("status") == "Perangkat Asing"
+    ]
+    if unknown_online:
+        penalty = min(24, 8 * len(unknown_online))
+        score -= penalty
+        reasons.append(f"{len(unknown_online)} perangkat asing online")
+
+    score = max(0, min(100, score))
+    if score >= 85:
+        label = "Sangat Prima"
+    elif score >= 65:
+        label = "Cukup Stabil"
+    elif score >= 40:
+        label = "Perlu Perhatian"
+    else:
+        label = "Kritis"
+
+    return {
+        "score": score,
+        "label": label,
+        "reasons": reasons[:3],
+    }
+
+
+def _speedtest_history(limit: int = 5) -> List[Dict]:
+    """Ambil N hasil speedtest terakhir (ok) untuk grafik tren."""
+    try:
+        with db_mod.db_session() as session:
+            rows = (
+                session.query(SpeedTestResult)
+                .filter(SpeedTestResult.ok == 1)
+                .order_by(SpeedTestResult.id.desc())
+                .limit(limit)
+                .all()
+            )
+            out = [r.to_dict() for r in rows]
+            out.reverse()  # urut lama -> baru
+            for r in out:
+                ts = r.get("timestamp") or ""
+                try:
+                    r["timestamp"] = (
+                        datetime.fromisoformat(ts)
+                        .replace(tzinfo=timezone.utc)
+                        .astimezone()
+                        .isoformat()
+                    )
+                except Exception:
+                    pass
+            return out
+    except Exception as exc:
+        logger.debug("Gagal membaca speedtest history: %s", exc)
+        return []
+
+
 def _snapshot_state() -> Dict:
     """Ambil snapshot state terkini untuk dikirim ke klien."""
     with _state_lock:
@@ -191,6 +288,8 @@ def _snapshot_state() -> Dict:
         "latency_history": history,
         "intruder_mode": {"enabled": _settings.get("intruder_enabled", True)},
         "events": _recent_events(20),
+        "health": _health_score(),
+        "speedtest_history": _speedtest_history(5),
         "settings": {
             "telegram_enabled": _settings.get("telegram_enabled", False),
             "telegram_token": _settings.get("telegram_token", ""),
@@ -471,6 +570,86 @@ def _record_connection_events(previous: List[Dict], current: List[Dict]) -> None
             logger.info("Event LEAVE: %s (%s)", d.get("ip"), d.get("hostname"))
 
 
+# Signature konflik IP yang sudah pernah dialertkan (anti-spam)
+_reported_conflicts: set = set()
+
+
+def _emit_security_alert(
+    title: str,
+    description: str,
+    severity: str = "high",
+    extra: Optional[Dict] = None,
+) -> None:
+    """Simpan alert keamanan, broadcast ke UI, dan kirim ke Telegram."""
+    alert = {
+        "kind": "security",
+        "severity": severity,
+        "title": title,
+        "description": description,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "extra": extra or {},
+    }
+    alert["id"] = _save_alert(alert)
+    _push_ws_event({"type": "alert", "alert": alert})
+    if _notifier and _notifier.enabled:
+        _notifier.alert_security(title, description, severity)
+
+
+def _handle_scan_anomalies(
+    current_devices: List[Dict],
+    scan_anomalies: List[Dict],
+) -> None:
+    """Proses anomali scan: IP conflict & perubahan MAC gateway (ARP spoofing)."""
+    # --- IP Conflict dari scanner ---
+    for anom in scan_anomalies or []:
+        if anom.get("type") != "ip_conflict":
+            continue
+        ip = anom.get("ip", "")
+        macs = anom.get("macs", [])
+        sig = f"{ip}:{':'.join(sorted(macs))}"
+        if sig in _reported_conflicts:
+            continue
+        _reported_conflicts.add(sig)
+        if len(_reported_conflicts) > 200:
+            _reported_conflicts.clear()
+        _emit_security_alert(
+            "Konflik Alamat IP Terdeteksi",
+            f"IP {ip} diklaim oleh 2 alamat MAC berbeda "
+            f"({' vs '.join(macs[:2])}). Kemungkinan kesalahan konfigurasi "
+            "statis atau perangkat spoofing.",
+            severity="critical",
+            extra={"ip": ip, "macs": macs, "anomaly": "ip_conflict"},
+        )
+
+    # --- Perubahan MAC Gateway -> potensi ARP Spoofing ---
+    gw_ip = scanner.detect_gateway()
+    if not gw_ip:
+        return
+    gw_dev = next((d for d in current_devices if d.get("ip") == gw_ip), None)
+    if not gw_dev:
+        return
+    cur_mac = (gw_dev.get("mac") or "").upper()
+    if not cur_mac or cur_mac == "00:00:00:00:00:00":
+        return
+    baseline = (_settings.get("gateway_mac_baseline") or "").upper()
+    if not baseline:
+        _settings["gateway_mac_baseline"] = cur_mac
+        _save_settings()
+        return
+    if cur_mac != baseline:
+        _emit_security_alert(
+            "Potensi ARP Spoofing Terdeteksi!",
+            f"MAC address Gateway {gw_ip} berubah dari {baseline} "
+            f"menjadi {cur_mac}. Ini indikasi kuat serangan ARP spoofing / "
+            "MITM. Periksa perangkat di jaringan segera.",
+            severity="critical",
+            extra={"ip": gw_ip, "old_mac": baseline, "new_mac": cur_mac,
+                   "anomaly": "arp_spoof"},
+        )
+        _settings["gateway_mac_baseline"] = cur_mac
+        _save_settings()
+
+
 def _measure_device_latencies(devices: List[Dict]) -> None:
     """Ukur latency live tiap perangkat online (ping 1x, paralel)."""
     targets = [d for d in devices if d.get("is_online") and d.get("ip")]
@@ -537,6 +716,7 @@ def _perform_scan() -> List[Dict]:
         prev_devices = list(_devices_cache)
         _devices_cache = merged
     _record_connection_events(prev_devices, merged)
+    _handle_scan_anomalies(merged, result.get("anomalies", []))
     _notify_new_devices(new_devices)
     return merged
 
@@ -572,6 +752,9 @@ async def scan_loop() -> None:
                 prev_devices = list(_devices_cache)
                 _devices_cache = merged
             await loop.run_in_executor(None, _record_connection_events, prev_devices, merged)
+            await loop.run_in_executor(
+                None, _handle_scan_anomalies, merged, result.get("anomalies", [])
+            )
 
             # Tangani perangkat asing baru (alarm intruder / Telegram)
             _notify_new_devices(new_devices)
@@ -703,7 +886,11 @@ def _tg_status_text() -> str:
     if not diag_data:
         return "⏳ Data status belum tersedia. Tunggu beberapa detik."
 
+    health = _health_score()
     lines = ["📊 <b>Status Jaringan NetGuard</b>\n"]
+    lines.append(
+        f"❤️ <b>Skor Kesehatan:</b> {health['score']}/100 — {health['label']}"
+    )
     root = diag_data.get("root_cause", "Tidak Diketahui")
     lines.append(f"• Diagnosis: <b>{root}</b>")
     lines.append(f"• Detail: {diag_data.get('detail', '')}\n")
@@ -940,6 +1127,8 @@ def _daily_report_text() -> str:
 
     lines = ["📊 <b>Laporan Ringkas Harian NetGuard</b>\n"]
     lines.append(f"📅 {datetime.now().strftime('%d %B %Y')}\n")
+    health = _health_score()
+    lines.append(f"❤️ Skor Kesehatan Jaringan: <b>{health['score']}/100</b> — {health['label']}")
     lines.append(f"• Perangkat online: <b>{len(online)}</b> dari {len(devices)} tercatat")
     lines.append(f"• Perangkat asing: <b>{len(unknown)}</b>")
     lines.append(f"• Perangkat join/leave 24 jam: <b>{joins}</b> / <b>{leaves}</b>")
@@ -1142,11 +1331,13 @@ app.add_middleware(
 @app.get("/api/status")
 async def api_status():
     """Status kesehatan jaringan terkini."""
+    health = _health_score()
     with _state_lock:
         return {
             "diagnostics": _diagnostics_cache,
             "overall_status": _diagnostics_cache.get("overall_status", "unknown"),
             "root_cause": _diagnostics_cache.get("root_cause", "Tidak Diketahui"),
+            "health": health,
             "detail": _diagnostics_cache.get("detail", ""),
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }

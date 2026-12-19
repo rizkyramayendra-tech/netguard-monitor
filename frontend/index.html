@@ -188,6 +188,27 @@
     .topo-pulse { animation: pulse 1.6s ease-in-out infinite; }
     :root { --topo-line: #94a3b8; --topo-node-fill: #1e293b; --topo-node-stroke: #334155; --topo-text: #e2e8f0; }
     html.light { --topo-line: #94a3b8; --topo-node-fill: #ffffff; --topo-node-stroke: #cbd5e1; --topo-text: #1e293b; }
+
+    /* ================= CETAK / LAPORAN PDF ================= */
+    #print-report { display: none; }
+    @media print {
+      body { background: #ffffff !important; }
+      body * { visibility: hidden; }
+      #print-report, #print-report * { visibility: visible; }
+      #print-report {
+        display: block !important;
+        position: absolute;
+        left: 0; top: 0;
+        width: 100%;
+        background: #ffffff;
+        color: #0f172a;
+        font-family: 'Segoe UI', system-ui, sans-serif;
+      }
+      @page { margin: 12mm; }
+    }
+    .pr-table { width: 100%; border-collapse: collapse; font-size: 11px; }
+    .pr-table th, .pr-table td { border: 1px solid #cbd5e1; padding: 4px 6px; text-align: left; }
+    .pr-table th { background: #f1f5f9; font-weight: 600; }
   </style>
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen">
@@ -202,11 +223,15 @@
           </svg>
         </div>
         <div>
-          <h1 class="text-lg font-bold leading-tight">NetGuard Monitor <span class="text-xs align-middle px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400">v10.0</span></h1>
+          <h1 class="text-lg font-bold leading-tight">NetGuard Monitor <span class="text-xs align-middle px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400">v11.0</span></h1>
           <p class="text-xs text-slate-400">Dasbor Keamanan &amp; Diagnostik Jaringan</p>
         </div>
       </div>
       <div class="flex items-center gap-2">
+        <button onclick="printReport()" title="Cetak / Simpan Laporan Audit (PDF)"
+          class="w-8 h-8 rounded-lg bg-slate-800 border border-slate-700 hover:bg-slate-700 flex items-center justify-center transition">
+          <svg class="w-4 h-4 text-rose-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6.72 13.829c-.24.03-.48.062-.72.096m.72-.096a42.415 42.415 0 0 1 10.56 0m-10.56 0L6.34 18m10.94-4.171c.24.03.48.062.72.096m-.72-.096L17.66 18m0 0 .229 2.523a1.125 1.125 0 0 1-1.12 1.227H7.231c-.662 0-1.18-.568-1.12-1.227L6.34 18m11.318 0h1.091A2.25 2.25 0 0 0 21 15.75V9.456c0-1.081-.768-2.015-1.837-2.175a48.055 48.055 0 0 0-1.913-.247M6.34 18H5.25A2.25 2.25 0 0 1 3 15.75V9.456c0-1.081.768-2.015 1.837-2.175a48.041 48.041 0 0 1 1.913-.247m10.5 0a48.536 48.536 0 0 0-10.5 0m10.5 0V3.375c0-.621-.504-1.125-1.125-1.125h-8.25c-.621 0-1.125.504-1.125 1.125v3.659M18 10.5h.008v.008H18V10.5Zm-3 0h.008v.008H15V10.5Z"/></svg>
+        </button>
         <button onclick="openRouterModal()" title="Pengaturan Router"
           class="w-8 h-8 rounded-lg bg-slate-800 border border-slate-700 hover:bg-slate-700 flex items-center justify-center transition">
           <svg class="w-4 h-4 text-orange-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 21a9.004 9.004 0 0 0 8.716-6.747M12 21a9.004 9.004 0 0 1-8.716-6.747M12 21c2.485 0 4.5-4.03 4.5-9S14.485 3 12 3m0 18c-2.485 0-4.5-4.03-4.5-9S9.515 3 12 3m0 0a8.997 8.997 0 0 1 7.843 4.582M12 3a8.997 8.997 0 0 0-7.843 4.582m15.686 0A11.953 11.953 0 0 1 12 10.5c-2.998 0-5.74-1.1-7.843-2.918m15.686 0A8.959 8.959 0 0 1 21 12c0 .778-.099 1.533-.284 2.253m-18.432 0A8.959 8.959 0 0 1 3 12c0-.778.099-1.533.284-2.253"/></svg>
@@ -285,6 +310,17 @@
         </div>
         <p id="overall-cause" class="text-xl font-bold text-slate-100">Menunggu data...</p>
         <p id="overall-detail" class="text-sm text-slate-400 mt-2 leading-relaxed">Sistem sedang melakukan diagnosa awal.</p>
+        <!-- Skor Kesehatan Jaringan -->
+        <div class="mt-4 pt-3 border-t border-slate-800">
+          <div class="flex items-center justify-between mb-1.5">
+            <span class="text-[11px] font-semibold text-slate-400 uppercase tracking-wide">Skor Kesehatan Jaringan</span>
+            <span id="health-score" class="text-lg font-bold text-slate-300">--</span>
+          </div>
+          <div class="h-2 rounded-full bg-slate-800 overflow-hidden">
+            <div id="health-bar" class="h-full rounded-full transition-all duration-700" style="width:0%;background:#64748b"></div>
+          </div>
+          <p id="health-label" class="text-[11px] mt-1.5 text-slate-500">Menunggu data...</p>
+        </div>
       </div>
 
       <div class="rounded-xl border border-slate-800 bg-slate-900 p-5">
@@ -363,6 +399,10 @@
           <h3 class="text-xs font-semibold text-slate-400 uppercase tracking-wide mb-2">Hasil Speedtest Terakhir</h3>
           <div id="speedtest-result" class="text-sm text-slate-300 space-y-1">
             <p class="text-slate-500">Belum ada pengukuran.</p>
+          </div>
+          <div id="speed-history-wrap" class="hidden mt-3">
+            <p class="text-[10px] text-slate-500 uppercase tracking-wide mb-1">Tren 5 Pengukuran Terakhir (Mbps)</p>
+            <div class="h-24"><canvas id="speedHistoryChart"></canvas></div>
           </div>
         </div>
 
@@ -491,10 +531,13 @@
     </section>
 
     <footer class="text-center text-xs text-slate-600 pb-6 space-y-1">
-      <p>NetGuard Monitor v10.0 • <span class="text-slate-500">Dikembangkan oleh <span class="font-semibold text-slate-400">Rizky Rama Yendra</span></span></p>
+      <p>NetGuard Monitor v11.0 • <span class="text-slate-500">Dikembangkan oleh <span class="font-semibold text-slate-400">Rizky Rama Yendra</span></span></p>
       <p class="text-slate-700">Agent + Backend + Frontend terpadu • Data tersimpan lokal di SQLite</p>
     </footer>
   </main>
+
+  <!-- ===================== LAPORAN CETAK / PDF ===================== -->
+  <div id="print-report"></div>
 
   <!-- ===================== MODAL: PENGATURAN TELEGRAM ===================== -->
   <div id="telegram-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
@@ -665,7 +708,7 @@
         <svg class="w-8 h-8 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75 11.25 15 15 9.75m-3-7.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285Z"/></svg>
       </div>
       <h3 class="text-lg font-bold text-slate-100">NetGuard Monitor</h3>
-      <p class="text-xs text-emerald-400 font-semibold mt-0.5">v10.0 — Enterprise Command Center</p>
+      <p class="text-xs text-emerald-400 font-semibold mt-0.5">v11.0 — Enterprise Command Center</p>
       <p class="text-sm text-slate-400 mt-3 leading-relaxed">
         Aplikasi pemantauan keamanan &amp; diagnostik jaringan all-in-one:
         deteksi perangkat, ping router/ISP, IDS ARP spoofing &amp; SYN flood,
@@ -741,7 +784,9 @@
   // ======================================================================
   // Render state
   // ======================================================================
+  let lastState = null;
   function renderState(state) {
+    lastState = state;
     const diag = state.diagnostics || {};
     const targets = diag.targets || {};
 
@@ -770,6 +815,8 @@
     renderTopology(devicesCache);
     renderEvents(state.events || []);
     renderSpeedtest(state.speedtest || {});
+    renderHealth(state.health);
+    renderSpeedHistory(state.speedtest_history || []);
     syncIntruderToggle(state.intruder_mode);
   }
 
@@ -1544,6 +1591,154 @@
       <p>⏱ Ping: <b>${st.ping_ms != null ? st.ping_ms.toFixed(0) : '--'} ms</b></p>
       ${serverLine}${errLine}
       ${st.timestamp ? `<p class="text-xs text-slate-500">${new Date(st.timestamp).toLocaleString('id-ID')}</p>` : ''}`;
+  }
+
+  // ======================================================================
+  // Skor Kesehatan Jaringan (0-100)
+  // ======================================================================
+  function renderHealth(health) {
+    const scoreEl = document.getElementById('health-score');
+    const barEl = document.getElementById('health-bar');
+    const labelEl = document.getElementById('health-label');
+    if (!health || health.score == null) {
+      scoreEl.textContent = '--';
+      barEl.style.width = '0%';
+      labelEl.textContent = 'Menunggu data...';
+      return;
+    }
+    const score = health.score;
+    const color = score >= 85 ? '#34d399' : score >= 65 ? '#38bdf8' : score >= 40 ? '#fbbf24' : '#f87171';
+    scoreEl.textContent = `${score}/100`;
+    scoreEl.style.color = color;
+    barEl.style.width = score + '%';
+    barEl.style.background = color;
+    labelEl.textContent = health.label || '';
+    labelEl.style.color = color;
+    if (health.reasons && health.reasons.length) {
+      labelEl.title = 'Faktor: ' + health.reasons.join(', ');
+    }
+  }
+
+  // ======================================================================
+  // Grafik Riwayat Speedtest
+  // ======================================================================
+  let speedHistoryChart = null;
+  function renderSpeedHistory(history) {
+    const wrap = document.getElementById('speed-history-wrap');
+    if (!history || !history.length) {
+      wrap.classList.add('hidden');
+      return;
+    }
+    wrap.classList.remove('hidden');
+    const labels = history.map(h => {
+      try { return new Date(h.timestamp).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }); }
+      catch (e) { return ''; }
+    });
+    const dl = history.map(h => h.download_mbps != null ? +h.download_mbps.toFixed(1) : 0);
+    const ul = history.map(h => h.upload_mbps != null ? +h.upload_mbps.toFixed(1) : 0);
+    const data = { labels, datasets: [
+      { label: 'Download', data: dl, backgroundColor: 'rgba(52,211,153,.75)', borderRadius: 3, maxBarThickness: 22 },
+      { label: 'Upload',   data: ul, backgroundColor: 'rgba(56,189,248,.75)',  borderRadius: 3, maxBarThickness: 22 },
+    ]};
+    const opts = {
+      responsive: true, maintainAspectRatio: false, animation: false,
+      scales: {
+        x: { ticks: { color: '#94a3b8', font: { size: 9 }, maxRotation: 0 }, grid: { display: false } },
+        y: { beginAtZero: true, ticks: { color: '#94a3b8', font: { size: 9 } }, grid: { color: '#1e293b' } },
+      },
+      plugins: { legend: { labels: { color: '#94a3b8', font: { size: 10 }, boxWidth: 10 } } },
+    };
+    if (speedHistoryChart) {
+      speedHistoryChart.data = data;
+      speedHistoryChart.update();
+    } else {
+      speedHistoryChart = new Chart(document.getElementById('speedHistoryChart'), {
+        type: 'bar', data, options: opts,
+      });
+    }
+  }
+
+  // ======================================================================
+  // Laporan Cetak / PDF
+  // ======================================================================
+  async function printReport() {
+    const btn = window.event && window.event.currentTarget;
+    if (btn) { btn.disabled = true; }
+    let alerts = [];
+    try {
+      const res = await fetch('/api/alerts?limit=15');
+      const data = await res.json();
+      alerts = data.alerts || [];
+    } catch (e) { /* abaikan */ }
+    const s = lastState || {};
+    const devices = s.devices || [];
+    const diag = s.diagnostics || {};
+    const targets = diag.targets || {};
+    const st = s.speedtest || {};
+    const health = s.health || {};
+    const events = s.events || [];
+    const now = new Date().toLocaleString('id-ID', { dateStyle: 'full', timeStyle: 'medium' });
+
+    const escH = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    const score = health.score != null ? `${health.score}/100 — ${health.label || ''}` : 'N/A';
+
+    const targetRows = Object.entries(targets).map(([name, t]) => `
+      <tr><td>${escH(name)}</td><td>${t.ip || '-'}</td>
+      <td>${t.reachable ? Math.round(t.latency_ms ?? 0) + ' ms' : 'Tidak terjangkau'}</td>
+      <td>${(t.packet_loss ?? 0).toFixed(0)}%</td></tr>`).join('');
+
+    const deviceRows = devices.map(d => `
+      <tr>
+        <td>${escH(d.alias || d.hostname || d.ip)}</td>
+        <td>${escH(d.ip)}</td>
+        <td>${escH(d.mac)}</td>
+        <td>${escH(d.vendor || '-')}</td>
+        <td>${escH(d.device_type || '-')}</td>
+        <td>${d.is_online ? 'Online' : 'Offline'}</td>
+        <td>${escH(d.status || '-')}</td>
+        <td>${d.latency_ms != null ? d.latency_ms + ' ms' : '-'}</td>
+      </tr>`).join('');
+
+    const eventRows = events.slice(0, 20).map(e => {
+      const when = e.timestamp ? new Date(e.timestamp).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' }) : '';
+      return `<tr><td>${escH(when)}</td><td>${e.event_type === 'join' ? 'Bergabung' : 'Terputus'}</td>
+        <td>${escH(e.hostname || e.ip)}</td><td>${escH(e.ip)}</td></tr>`;
+    }).join('');
+
+    const alertRows = alerts.map(a => {
+      const when = a.timestamp ? new Date(a.timestamp).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' }) : '';
+      return `<tr><td>${escH(when)}</td><td>${escH(a.title)}</td><td>${escH(a.severity)}</td>
+        <td>${escH((a.description || '').slice(0, 120))}</td></tr>`;
+    }).join('');
+
+    document.getElementById('print-report').innerHTML = `
+      <div style="max-width:800px;margin:0 auto;font-size:12px;color:#0f172a">
+        <div style="border-bottom:3px solid #059669;padding-bottom:10px;margin-bottom:14px">
+          <h1 style="font-size:20px;margin:0">🛡️ NetGuard Monitor — Laporan Audit Keamanan Jaringan</h1>
+          <p style="margin:4px 0 0;color:#475569">Dicetak: ${escH(now)} • Versi v11.0</p>
+        </div>
+        <table class="pr-table" style="margin-bottom:14px">
+          <tr><th>Skor Kesehatan Jaringan</th><td><b>${escH(score)}</b></td>
+              <th>Diagnosis</th><td>${escH(diag.root_cause || '-')}</td></tr>
+          <tr><th>Perangkat Terhubung</th><td>${devices.length} (${devices.filter(d=>d.is_online).length} online)</td>
+              <th>Perangkat Asing</th><td>${devices.filter(d=>d.status==='Perangkat Asing').length}</td></tr>
+          <tr><th>Speedtest DL</th><td>${st.download_mbps != null ? st.download_mbps.toFixed(2)+' Mbps' : '-'}</td>
+              <th>Speedtest UL</th><td>${st.upload_mbps != null ? st.upload_mbps.toFixed(2)+' Mbps' : '-'}</td></tr>
+          <tr><th>Speedtest Ping</th><td>${st.ping_ms != null ? Math.round(st.ping_ms)+' ms' : '-'}</td>
+              <th>Mode Waspada</th><td>${(s.intruder_mode||{}).enabled ? 'AKTIF' : 'nonaktif'}</td></tr>
+        </table>
+        <h2 style="font-size:14px;margin:12px 0 6px">Telemetri Target Jaringan</h2>
+        <table class="pr-table"><tr><th>Target</th><th>IP</th><th>Latency</th><th>Packet Loss</th></tr>${targetRows || '<tr><td colspan="4">Belum ada data</td></tr>'}</table>
+        <h2 style="font-size:14px;margin:14px 0 6px">Daftar Perangkat (${devices.length})</h2>
+        <table class="pr-table"><tr><th>Nama</th><th>IP</th><th>MAC</th><th>Vendor</th><th>Tipe</th><th>Status</th><th>Keamanan</th><th>Latensi</th></tr>${deviceRows || '<tr><td colspan="8">Belum ada data</td></tr>'}</table>
+        <h2 style="font-size:14px;margin:14px 0 6px">Riwayat Keluar-Masuk Perangkat</h2>
+        <table class="pr-table"><tr><th>Waktu</th><th>Event</th><th>Nama</th><th>IP</th></tr>${eventRows || '<tr><td colspan="4">Belum ada data</td></tr>'}</table>
+        <h2 style="font-size:14px;margin:14px 0 6px">Log Keamanan Terkini</h2>
+        <table class="pr-table"><tr><th>Waktu</th><th>Judul</th><th>Severity</th><th>Deskripsi</th></tr>${alertRows || '<tr><td colspan="4">Belum ada peringatan</td></tr>'}</table>
+        <p style="margin-top:16px;color:#64748b;font-size:10px">Generated by NetGuard Monitor v11.0 • Dikembangkan oleh Rizky Rama Yendra</p>
+      </div>`;
+
+    setTimeout(() => { window.print(); if (btn) btn.disabled = false; }, 150);
   }
 
   let speedtestRunning = false;
