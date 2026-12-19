@@ -35,6 +35,7 @@ from agent import diagnostics as diag
 from agent import ids as ids_module
 from agent import notifier
 from agent import scanner
+from agent import wol
 from backend import database as db_mod
 from backend.database import Alert, Device, PingLog, SpeedTestResult
 
@@ -86,6 +87,7 @@ DEFAULT_SETTINGS: Dict = {
     "telegram_enabled": False,
     "telegram_token": "",
     "telegram_chat_id": "",
+    "scan_interval": config.SCAN_INTERVAL,
 }
 
 _settings: Dict = dict(DEFAULT_SETTINGS)
@@ -365,6 +367,19 @@ def _notify_new_devices(new_devices: List[Dict]) -> None:
             )
 
 
+def _perform_scan() -> List[Dict]:
+    """Jalankan satu siklus scan ARP + simpan hasil (blocking, untuk thread)."""
+    known_macs = _known_macs_from_db()
+    result = scanner.scan_and_classify(known_macs)
+    new_devices = _save_devices(result.get("all", []), known_macs)
+    merged = _merged_devices(result.get("all", []))
+    with _state_lock:
+        global _devices_cache
+        _devices_cache = merged
+    _notify_new_devices(new_devices)
+    return merged
+
+
 # ---------------------------------------------------------------------
 # Background tasks agent
 # ---------------------------------------------------------------------
@@ -373,7 +388,9 @@ async def scan_loop() -> None:
     loop = asyncio.get_event_loop()
     while True:
         try:
-            await asyncio.sleep(config.SCAN_INTERVAL)
+            # Interval scan dapat diubah runtime dari dashboard/Telegram
+            interval = int(_settings.get("scan_interval", config.SCAN_INTERVAL))
+            await asyncio.sleep(max(10, interval))
 
             # Jalankan scan di thread terpisah (blocking I/O)
             known_macs = await loop.run_in_executor(None, _known_macs_from_db)
@@ -433,7 +450,7 @@ def _merged_devices(scanned: List[Dict]) -> List[Dict]:
                 "last_seen": dev.get("last_seen", ""),
                 "is_new": status == "Perangkat Asing",
                 "is_online": True,
-                "device_type": dev.get("device_type", "other"),
+                "device_type": (row or {}).get("device_type") or dev.get("device_type", "other"),
                 "is_private_mac": dev.get("is_private_mac", False),
             }
         )
@@ -528,7 +545,7 @@ def _tg_status_text() -> str:
     lines.append(f"• Detail: {diag_data.get('detail', '')}\n")
 
     for name, t in diag_data.get("targets", {}).items():
-        label = {"router": "Router", "cloudflare": "Cloudflare DNS", "google": "Google DNS"}.get(name, name)
+        label = {"router": "Router", "Cloudflare DNS": "Cloudflare DNS", "Google DNS": "Google DNS"}.get(name, name)
         lat = t.get("latency_ms")
         loss = t.get("packet_loss", 0)
         if t.get("reachable"):
@@ -536,10 +553,22 @@ def _tg_status_text() -> str:
         else:
             lines.append(f"• {label}: <b>TIDAK TERJANGKAU</b>")
 
+    online = [d for d in devices if d.get("is_online")]
     unknown = [d for d in devices if d.get("status") == "Perangkat Asing"]
-    lines.append(f"\n• Perangkat terhubung: {len(devices)}")
+    intruder = "AKTIF" if _settings.get("intruder_enabled", True) else "nonaktif"
+    lines.append(f"\n• Perangkat terhubung: {len(devices)} ({len(online)} online)")
     lines.append(f"• Perangkat asing: {len(unknown)}")
+    lines.append(f"• Mode Waspada Penyusup: <b>{intruder}</b>")
     return "\n".join(lines)
+
+
+_TYPE_LABELS = {
+    "router": "Router/Gateway",
+    "phone": "HP/Mobile",
+    "pc": "Laptop/PC",
+    "tv": "Smart TV/IoT",
+    "other": "Perangkat",
+}
 
 
 def _tg_devices_text() -> str:
@@ -552,15 +581,29 @@ def _tg_devices_text() -> str:
 
     lines = [f"📱 <b>Perangkat Terhubung ({len(devices)})</b>\n"]
     for d in devices[:30]:  # batasi 30 perangkat agar pesan tidak terlalu panjang
-        status_icon = "⚠️" if d.get("status") == "Perangkat Asing" else "✅"
-        host = d.get("hostname") or "-"
+        is_asing = d.get("status") == "Perangkat Asing"
+        icon = "⚠️" if is_asing else ("🟢" if d.get("is_online") else "⚫")
+        name = d.get("alias") or d.get("hostname") or _TYPE_LABELS.get(d.get("device_type"), "Perangkat")
+        dtype = _TYPE_LABELS.get(d.get("device_type"), "Perangkat")
         lines.append(
-            f"{status_icon} <code>{d.get('ip','')}</code> | {d.get('mac','')}\n"
-            f"   Vendor: {d.get('vendor','-')} | Host: {host}"
+            f"{icon} <b>{name}</b>\n"
+            f"   <code>{d.get('ip','')}</code> | {dtype}\n"
+            f"   Vendor: {d.get('vendor','-')} | Status: {'Asing' if is_asing else 'Dikenal'}"
         )
     if len(devices) > 30:
         lines.append(f"\n... dan {len(devices) - 30} perangkat lainnya.")
     return "\n".join(lines)
+
+
+def _tg_scan_text() -> str:
+    """Jalankan scan langsung dan kirim daftar perangkat terbaru."""
+    try:
+        _perform_scan()
+        _push_ws_event(_snapshot_state())
+        return "✅ <b>Scan ulang selesai!</b>\n\n" + _tg_devices_text()
+    except Exception as exc:
+        logger.error("Scan via Telegram gagal: %s", exc)
+        return f"❌ Scan jaringan gagal: {exc}"
 
 
 def _tg_speedtest_text() -> str:
@@ -667,6 +710,7 @@ async def lifespan(app: FastAPI):
         on_status=_tg_status_text,
         on_devices=_tg_devices_text,
         on_speedtest=_tg_speedtest_text,
+        on_scan=_tg_scan_text,
     )
     # Terapkan kredensial dari file .env (fallback) lalu file settings
     _notifier.apply_settings(
@@ -688,14 +732,8 @@ async def lifespan(app: FastAPI):
     async def initial_scan():
         await asyncio.sleep(2)
         try:
-            known_macs = await loop.run_in_executor(None, _known_macs_from_db)
-            result = await loop.run_in_executor(None, scanner.scan_and_classify, known_macs)
-            new_devices = await loop.run_in_executor(None, _save_devices, result.get("all", []), known_macs)
-            merged = await loop.run_in_executor(None, _merged_devices, result.get("all", []))
-            with _state_lock:
-                global _devices_cache
-                _devices_cache = merged
-            _notify_new_devices(new_devices)
+            await loop.run_in_executor(None, _perform_scan)
+            _push_ws_event(_snapshot_state())
         except Exception as exc:
             logger.error("Initial scan gagal: %s", exc)
 
@@ -781,22 +819,10 @@ async def api_trigger_scan():
     """Picu pemindaian ARP ulang secara manual."""
     loop = asyncio.get_event_loop()
 
-    def _do_scan():
-        known_macs = _known_macs_from_db()
-        result = scanner.scan_and_classify(known_macs)
-        new_devices = _save_devices(result.get("all", []), known_macs)
-        merged = _merged_devices(result.get("all", []))
-        with _state_lock:
-            global _devices_cache
-            _devices_cache = merged
-        return {"scanned": len(result.get("all", [])), "new_devices": len(new_devices), "_new": new_devices}
-
     try:
-        outcome = await loop.run_in_executor(None, _do_scan)
-        new_devs = outcome.pop("_new", [])
-        _notify_new_devices(new_devs)
+        merged = await loop.run_in_executor(None, _perform_scan)
         _push_ws_event(_snapshot_state())
-        return {"ok": True, **outcome}
+        return {"ok": True, "scanned": len(merged)}
     except Exception as exc:
         logger.error("Manual scan gagal: %s", exc)
         return {"ok": False, "error": str(exc)}
@@ -867,6 +893,10 @@ class DevicePatch(BaseModel):
 
     alias: Optional[str] = None
     mark_known: Optional[bool] = None
+    device_type: Optional[str] = None  # router|phone|pc|tv|other|""
+
+
+VALID_DEVICE_TYPES = {"", "router", "phone", "pc", "tv", "other"}
 
 
 @app.patch("/api/devices/{device_id}")
@@ -883,6 +913,12 @@ async def api_update_device(device_id: int, patch: DevicePatch):
                 dev.alias = patch.alias.strip()[:255]
             if patch.mark_known:
                 dev.status = "Perangkat Dikenal"
+            if patch.device_type is not None:
+                dev.device_type = (
+                    patch.device_type.strip().lower()
+                    if patch.device_type.strip().lower() in VALID_DEVICE_TYPES
+                    else ""
+                )
             session.flush()
             return dev.to_dict()
 
@@ -957,6 +993,7 @@ async def api_get_settings():
         "telegram_configured": bool(
             _settings.get("telegram_token") and _settings.get("telegram_chat_id")
         ),
+        "scan_interval": _settings.get("scan_interval", config.SCAN_INTERVAL),
     }
 
 
@@ -1034,6 +1071,49 @@ async def api_device_ping(device_id: int):
     except Exception as exc:
         logger.error("Ping device gagal: %s", exc)
         return {"ok": False, "error": str(exc)}
+
+
+# ---------------------------------------------------------------------
+# Wake-on-LAN
+# ---------------------------------------------------------------------
+@app.post("/api/devices/{device_id}/wol")
+async def api_device_wol(device_id: int):
+    """Kirim Magic Packet WoL untuk membangunkan perangkat."""
+    loop = asyncio.get_event_loop()
+
+    def _do_wol():
+        with db_mod.db_session() as session:
+            dev = session.query(Device).filter(Device.id == device_id).first()
+            if not dev:
+                return None
+            return dev.mac, dev.ip
+
+    try:
+        info = await loop.run_in_executor(None, _do_wol)
+        if info is None:
+            return {"ok": False, "error": "Perangkat tidak ditemukan"}
+        mac, _ip = info
+        ok, message = wol.send_wol(mac)
+        return {"ok": ok, "message": message}
+    except Exception as exc:
+        logger.error("WoL gagal: %s", exc)
+        return {"ok": False, "error": str(exc)}
+
+
+# ---------------------------------------------------------------------
+# Interval scan
+# ---------------------------------------------------------------------
+class ScanIntervalSetting(BaseModel):
+    interval: int  # detik (10-3600)
+
+
+@app.post("/api/settings/scan")
+async def api_set_scan_interval(payload: ScanIntervalSetting):
+    """Atur interval pemindaian jaringan (detik)."""
+    interval = max(10, min(3600, int(payload.interval)))
+    _settings["scan_interval"] = interval
+    _save_settings()
+    return {"ok": True, "interval": interval}
 
 
 # ---------------------------------------------------------------------

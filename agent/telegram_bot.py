@@ -41,6 +41,7 @@ class TelegramBot:
         on_status: Optional[Callable[[], str]] = None,
         on_devices: Optional[Callable[[], str]] = None,
         on_speedtest: Optional[Callable[[], str]] = None,
+        on_scan: Optional[Callable[[], str]] = None,
     ):
         self.token = (token if token is not None else config.TELEGRAM_BOT_TOKEN).strip()
         self.chat_id = (chat_id if chat_id is not None else config.TELEGRAM_CHAT_ID).strip()
@@ -49,6 +50,7 @@ class TelegramBot:
         self.on_status = on_status or (lambda: "Status tidak tersedia.")
         self.on_devices = on_devices or (lambda: "Daftar perangkat tidak tersedia.")
         self.on_speedtest = on_speedtest or (lambda: "Speedtest tidak tersedia.")
+        self.on_scan = on_scan or (lambda: "Scan tidak tersedia.")
 
         self._running = False
         self._thread: Optional[threading.Thread] = None
@@ -224,6 +226,7 @@ class TelegramBot:
                 "Perintah yang tersedia:\n"
                 "• /status - Status kesehatan jaringan\n"
                 "• /devices - Daftar perangkat terhubung\n"
+                "• /scan - Picu pemindaian ulang jaringan\n"
                 "• /speedtest - Uji kecepatan internet\n"
                 "• /help - Tampilkan bantuan ini",
             )
@@ -231,6 +234,12 @@ class TelegramBot:
             self._reply(chat_id, self.on_status())
         elif command == "/devices":
             self._reply(chat_id, self.on_devices())
+        elif command == "/scan":
+            self._reply(chat_id, "🔍 Memindai ulang jaringan, harap tunggu...")
+            threading.Thread(
+                target=lambda: self._reply(chat_id, self.on_scan()),
+                daemon=True,
+            ).start()
         elif command == "/speedtest":
             self._reply(chat_id, "⏳ Menjalankan speedtest, harap tunggu...")
             # Jalankan di thread terpisah agar polling tidak terblokir

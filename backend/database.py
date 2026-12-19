@@ -46,6 +46,7 @@ class Device(Base):
     vendor = Column(String(255), default="")
     status = Column(String(50), default="Perangkat Dikenal")
     alias = Column(String(255), default="")  # Nama kustom perangkat
+    device_type = Column(String(20), default="")  # override manual: router|phone|pc|tv|other
     first_seen = Column(DateTime, default=_utcnow)
     last_seen = Column(DateTime, default=_utcnow, onupdate=_utcnow)
 
@@ -58,6 +59,7 @@ class Device(Base):
             "vendor": self.vendor or "",
             "status": self.status or "Perangkat Dikenal",
             "alias": self.alias or "",
+            "device_type": self.device_type or "",
             "first_seen": self.first_seen.isoformat() if self.first_seen else "",
             "last_seen": self.last_seen.isoformat() if self.last_seen else "",
         }
@@ -171,6 +173,7 @@ def _ensure_columns() -> None:
     migrations = {
         "devices": {
             "alias": "ALTER TABLE devices ADD COLUMN alias VARCHAR(255) DEFAULT ''",
+            "device_type": "ALTER TABLE devices ADD COLUMN device_type VARCHAR(20) DEFAULT ''",
         },
     }
     try:

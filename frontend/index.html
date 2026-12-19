@@ -52,6 +52,37 @@
     html.light #device-search { background: #fff; }
     html.light ::-webkit-scrollbar-thumb { background: #cbd5e1; }
     html.light .bg-slate-800.text-slate-400 { background: #e2e8f0 !important; }
+
+    /* ================= V6.0 POLISH ================= */
+    /* Elevasi kartu & keterbacaan tombol di Light Mode */
+    html.light .rounded-xl.border-slate-800 {
+      box-shadow: 0 1px 2px rgba(15,23,42,.05), 0 6px 18px -6px rgba(15,23,42,.08);
+    }
+    html.light button.bg-slate-800, html.light a.bg-slate-800\/60 {
+      box-shadow: 0 1px 2px rgba(15,23,42,.10);
+    }
+    html.light .opacity-60 { opacity: .82; }
+    html.light .divide-slate-800\/60 > * + * { border-color: #e2e8f0 !important; }
+    html.light #device-table thead { background: #fff; }
+
+    /* Popover pemilih tipe perangkat */
+    #type-popover {
+      position: fixed; z-index: 60; min-width: 210px;
+      background: #1e293b; border: 1px solid #334155; border-radius: 14px;
+      box-shadow: 0 12px 32px rgba(0,0,0,.45); padding: 8px;
+    }
+    html.light #type-popover { background: #fff; border-color: #cbd5e1; box-shadow: 0 12px 32px rgba(15,23,42,.18); }
+    .type-opt {
+      display: flex; align-items: center; gap: 10px; width: 100%;
+      padding: 8px 10px; border-radius: 9px; font-size: 12.5px; font-weight: 600;
+      color: #cbd5e1; text-align: left; transition: background .12s ease;
+    }
+    html.light .type-opt { color: #334155; }
+    .type-opt:hover { background: rgba(52,211,153,.12); color: #34d399; }
+    html.light .type-opt:hover { background: rgba(16,185,129,.10); color: #059669; }
+    .type-opt.active { background: rgba(52,211,153,.15); color: #34d399; }
+    html.light .type-opt.active { background: rgba(16,185,129,.12); color: #059669; }
+    .type-opt svg { width: 18px; height: 18px; flex-shrink: 0; }
   </style>
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen">
@@ -66,7 +97,7 @@
           </svg>
         </div>
         <div>
-          <h1 class="text-lg font-bold leading-tight">NetGuard Monitor <span class="text-xs align-middle px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400">v5.0</span></h1>
+          <h1 class="text-lg font-bold leading-tight">NetGuard Monitor <span class="text-xs align-middle px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400">v6.0</span></h1>
           <p class="text-xs text-slate-400">Dasbor Keamanan &amp; Diagnostik Jaringan</p>
         </div>
       </div>
@@ -102,7 +133,7 @@
     </div>
 
     <!-- ===================== KPI STRIP ===================== -->
-    <section class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+    <section class="grid grid-cols-2 lg:grid-cols-5 gap-3">
       <div class="rounded-xl border border-slate-800 bg-slate-900 p-4">
         <p class="text-xs text-slate-400 uppercase tracking-wide">Perangkat Aktif</p>
         <p class="mt-1 flex items-center gap-2">
@@ -121,6 +152,17 @@
       <div class="rounded-xl border border-slate-800 bg-slate-900 p-4">
         <p class="text-xs text-slate-400 uppercase tracking-wide">Download Terakhir</p>
         <p class="mt-1"><span id="kpi-dl" class="text-2xl font-bold text-emerald-400">--</span> <span class="text-sm text-slate-400">Mbps</span></p>
+      </div>
+
+      <!-- Komposisi Perangkat (Donut) -->
+      <div class="rounded-xl border border-slate-800 bg-slate-900 p-4 col-span-2 lg:col-span-1">
+        <p class="text-xs text-slate-400 uppercase tracking-wide mb-1">Komposisi Perangkat</p>
+        <div class="flex items-center gap-3">
+          <div class="relative w-16 h-16 shrink-0">
+            <canvas id="donutChart"></canvas>
+          </div>
+          <div id="donut-legend" class="text-[11px] text-slate-400 space-y-0.5 leading-tight"></div>
+        </div>
       </div>
     </section>
 
@@ -201,6 +243,18 @@
           <div id="speedtest-result" class="text-sm text-slate-300 space-y-1">
             <p class="text-slate-500">Belum ada pengukuran.</p>
           </div>
+        </div>
+
+        <div class="border-t border-slate-800 pt-4">
+          <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wide mb-2">Interval Scan</label>
+          <select id="scan-interval" onchange="setScanInterval(this.value)"
+            class="w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-sm text-slate-200 focus:outline-none focus:border-emerald-500">
+            <option value="15">15 detik</option>
+            <option value="30">30 detik</option>
+            <option value="60">60 detik</option>
+            <option value="120">2 menit</option>
+          </select>
+          <p class="text-[11px] text-slate-500 mt-1.5">Frekuensi pemindaian ulang jaringan otomatis.</p>
         </div>
       </div>
     </section>
@@ -290,7 +344,7 @@
     </section>
 
     <footer class="text-center text-xs text-slate-600 pb-6 space-y-1">
-      <p>NetGuard Monitor v5.0 • <span class="text-slate-500">Dikembangkan oleh <span class="font-semibold text-slate-400">Rizky Rama Yendra</span></span></p>
+      <p>NetGuard Monitor v6.0 • <span class="text-slate-500">Dikembangkan oleh <span class="font-semibold text-slate-400">Rizky Rama Yendra</span></span></p>
       <p class="text-slate-700">Agent + Backend + Frontend terpadu • Data tersimpan lokal di SQLite</p>
     </footer>
   </main>
@@ -337,6 +391,9 @@
     </div>
   </div>
 
+  <!-- ===================== POPOVER: TIPE PERANGKAT ===================== -->
+  <div id="type-popover" class="hidden"></div>
+
   <!-- ===================== MODAL: TENTANG ===================== -->
   <div id="about-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
     <div class="w-full max-w-sm rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl p-6 fade-in text-center">
@@ -344,7 +401,7 @@
         <svg class="w-8 h-8 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75 11.25 15 15 9.75m-3-7.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285Z"/></svg>
       </div>
       <h3 class="text-lg font-bold text-slate-100">NetGuard Monitor</h3>
-      <p class="text-xs text-emerald-400 font-semibold mt-0.5">v5.0 — Enterprise Edition</p>
+      <p class="text-xs text-emerald-400 font-semibold mt-0.5">v6.0 — Enterprise Edition</p>
       <p class="text-sm text-slate-400 mt-3 leading-relaxed">
         Aplikasi pemantauan keamanan &amp; diagnostik jaringan all-in-one:
         deteksi perangkat, ping router/ISP, IDS ARP spoofing &amp; SYN flood,
@@ -440,6 +497,7 @@
     devicesCache = state.devices || [];
     renderKpi(devicesCache, state.speedtest || {});
     renderDevices(devicesCache);
+    renderDeviceComposition(devicesCache);
     renderSpeedtest(state.speedtest || {});
     syncIntruderToggle(state.intruder_mode);
   }
@@ -565,6 +623,65 @@
   }
 
   // ======================================================================
+  // Donut Chart: Komposisi Perangkat
+  // ======================================================================
+  const TYPE_META = {
+    router: { label: 'Router/IoT',   color: '#34d399' },
+    phone:  { label: 'HP/Mobile',    color: '#38bdf8' },
+    pc:     { label: 'Laptop/PC',    color: '#a78bfa' },
+    tv:     { label: 'Smart TV',    color: '#fbbf24' },
+    other:  { label: 'Lainnya',      color: '#64748b' },
+  };
+
+  const donutCtx = document.getElementById('donutChart').getContext('2d');
+  const donutChart = new Chart(donutCtx, {
+    type: 'doughnut',
+    data: { labels: [], datasets: [{ data: [], backgroundColor: [], borderWidth: 0, hoverOffset: 4 }] },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      cutout: '68%',
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: {
+            label: (ctx) => ` ${ctx.label}: ${ctx.parsed} perangkat`,
+          },
+        },
+      },
+    },
+  });
+
+  function renderDeviceComposition(devices) {
+    const counts = { router: 0, phone: 0, pc: 0, tv: 0, other: 0 };
+    devices.forEach(d => {
+      const t = d.device_type in counts ? d.device_type : 'other';
+      counts[t]++;
+    });
+    const entries = Object.entries(counts).filter(([, c]) => c > 0);
+    const total = entries.reduce((s, [, c]) => s + c, 0);
+
+    donutChart.data.labels = entries.map(([k]) => TYPE_META[k].label);
+    donutChart.data.datasets[0].data = entries.map(([, c]) => c);
+    donutChart.data.datasets[0].backgroundColor = entries.map(([k]) => TYPE_META[k].color);
+    donutChart.update('none');
+
+    const legend = document.getElementById('donut-legend');
+    if (!total) {
+      legend.innerHTML = '<span class="text-slate-500">Belum ada perangkat.</span>';
+      return;
+    }
+    legend.innerHTML = entries
+      .sort((a, b) => b[1] - a[1])
+      .map(([k, c]) =>
+        `<div class="flex items-center gap-1.5">
+          <span class="w-2 h-2 rounded-full inline-block" style="background:${TYPE_META[k].color}"></span>
+          <span>${TYPE_META[k].label}</span>
+          <b class="text-slate-300">${c}</b>
+        </div>`).join('');
+  }
+
+  // ======================================================================
   // Filter & render perangkat
   // ======================================================================
   function fmtTime(iso) {
@@ -635,6 +752,7 @@
       ? `<button onclick="markKnown(${d.id})" class="text-[11px] px-2 py-1 rounded bg-sky-500/15 border border-sky-500/30 text-sky-300 hover:bg-sky-500/25 transition whitespace-nowrap">✓ Tandai Dikenal</button>`
       : '';
     return `<button onclick="pingDevice(${d.id}, this)" class="text-[11px] px-2 py-1 rounded bg-violet-500/15 border border-violet-500/30 text-violet-300 hover:bg-violet-500/25 transition whitespace-nowrap">📶 Ping</button>
+      <button onclick="wolDevice(${d.id}, this)" class="text-[11px] px-2 py-1 rounded bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 hover:bg-indigo-500/25 transition whitespace-nowrap">🌙 Bangunkan</button>
       ${knownBtn}
       <button onclick="deleteDevice(${d.id})" class="text-[11px] px-2 py-1 rounded bg-red-500/10 border border-red-500/25 text-red-300 hover:bg-red-500/20 transition whitespace-nowrap">🗑 Hapus</button>
       <span id="ping-${d.id}" class="text-[10px] text-sky-300 self-center"></span>`;
@@ -673,7 +791,12 @@
     } else {
       tbody.innerHTML = devices.map(d => `<tr class="fade-in ${d.is_online ? '' : 'opacity-60'}">
         <td class="py-2 pr-2">${onlineDot(d)}</td>
-        <td class="py-2 pr-2 font-mono text-xs whitespace-nowrap">${esc(d.ip || '-')}</td>
+        <td class="py-2 pr-2 font-mono text-xs whitespace-nowrap">
+          <span class="inline-flex items-center gap-1.5">
+            <button onclick="openTypePopover(event, ${d.id})" title="Ubah tipe perangkat" class="shrink-0 cursor-pointer hover:scale-110 transition-transform">${deviceIcon(d.device_type)}</button>
+            ${esc(d.ip || '-')}
+          </span>
+        </td>
         <td class="py-2 pr-2">${deviceNameCell(d)}</td>
         <td class="py-2 pr-2">${statusBadge(d)}</td>
         <td class="py-2 pr-2 text-[11px] text-slate-400 whitespace-nowrap">${fmtTime(d.last_seen)}</td>
@@ -688,7 +811,7 @@
     } else {
       cards.innerHTML = devices.map(d => `<div class="fade-in rounded-xl border ${d.is_online ? 'border-slate-700 bg-slate-800/50' : 'border-slate-800 bg-slate-900 opacity-60'} p-3">
         <div class="flex items-start gap-3">
-          <div class="mt-0.5 shrink-0">${deviceIcon(d.device_type)}</div>
+          <button onclick="openTypePopover(event, ${d.id})" title="Ubah tipe perangkat" class="mt-0.5 shrink-0 cursor-pointer hover:scale-110 transition-transform">${deviceIcon(d.device_type)}</button>
           <div class="flex-1 min-w-0">
             <div class="flex items-center gap-2 flex-wrap">
               ${onlineDot(d)}
@@ -733,6 +856,96 @@
     try {
       await fetch(`/api/devices/${id}`, { method: 'DELETE' });
     } catch (e) { console.warn('Gagal menghapus perangkat', e); }
+  }
+
+  async function wolDevice(id, btn) {
+    if (btn) { btn.disabled = true; btn.textContent = '🌙 Mengirim...'; }
+    try {
+      const res = await fetch(`/api/devices/${id}/wol`, { method: 'POST' });
+      const data = await res.json();
+      const out = document.getElementById('ping-' + id);
+      if (out) out.textContent = data.ok ? 'WoL terkirim ✓' : (data.error || data.message || 'Gagal');
+      setTimeout(() => { if (out && out.textContent.includes('WoL')) out.textContent = ''; }, 6000);
+    } catch (e) {
+      const out = document.getElementById('ping-' + id);
+      if (out) out.textContent = 'Error';
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = '🌙 Bangunkan'; }
+    }
+  }
+
+  // ======================================================================
+  // Popover pemilih tipe perangkat
+  // ======================================================================
+  const TYPE_OPTIONS = [
+    { key: 'router', label: 'Router / Gateway' },
+    { key: 'phone',  label: 'HP / Mobile' },
+    { key: 'pc',     label: 'Laptop / PC' },
+    { key: 'tv',     label: 'Smart TV / IoT' },
+    { key: 'other',  label: 'Perangkat Lainnya' },
+  ];
+
+  function openTypePopover(ev, id) {
+    ev.stopPropagation();
+    const dev = devicesCache.find(d => d.id === id);
+    if (!dev) return;
+    const pop = document.getElementById('type-popover');
+    pop.innerHTML = `
+      <p class="px-2.5 pt-1.5 pb-2 text-[11px] font-bold uppercase tracking-wide text-slate-400">Ubah Tipe Perangkat</p>
+      ${TYPE_OPTIONS.map(o => `
+        <button class="type-opt ${dev.device_type === o.key ? 'active' : ''}" onclick="setDeviceType(${id}, '${o.key}')">
+          ${deviceIcon(o.key)}<span>${o.label}</span>
+        </button>`).join('')}`;
+    pop.classList.remove('hidden');
+
+    const rect = ev.currentTarget.getBoundingClientRect();
+    const pw = 220, ph = pop.offsetHeight || 240;
+    let left = rect.left + window.scrollX;
+    let top = rect.bottom + window.scrollY + 6;
+    if (left + pw > window.innerWidth - 8) left = window.innerWidth - pw - 8;
+    if (top + ph > window.innerHeight + window.scrollY - 8) top = rect.top + window.scrollY - ph - 6;
+    pop.style.left = Math.max(8, left) + 'px';
+    pop.style.top = Math.max(8, top) + 'px';
+  }
+
+  function closeTypePopover() {
+    document.getElementById('type-popover').classList.add('hidden');
+  }
+
+  async function setDeviceType(id, type) {
+    closeTypePopover();
+    try {
+      await fetch(`/api/devices/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ device_type: type }),
+      });
+    } catch (e) { console.warn('Gagal mengubah tipe perangkat', e); }
+  }
+
+  // ======================================================================
+  // Interval scan
+  // ======================================================================
+  async function setScanInterval(seconds) {
+    try {
+      await fetch('/api/settings/scan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ interval: parseInt(seconds, 10) }),
+      });
+    } catch (e) { console.warn('Gagal mengatur interval scan', e); }
+  }
+
+  async function loadScanInterval() {
+    try {
+      const res = await fetch('/api/settings');
+      const s = await res.json();
+      const sel = document.getElementById('scan-interval');
+      if (sel && s.scan_interval) {
+        const v = String(s.scan_interval);
+        if ([...sel.options].some(o => o.value === v)) sel.value = v;
+      }
+    } catch (e) { /* abaikan */ }
   }
 
   // ======================================================================
@@ -854,20 +1067,34 @@
   // ======================================================================
   // Tema Terang/Gelap
   // ======================================================================
-  function applyTheme(theme) {
+  function applyTheme(theme, save = true) {
     const root = document.documentElement;
     const light = theme === 'light';
     root.classList.toggle('light', light);
     document.getElementById('icon-sun').classList.toggle('hidden', !light);
     document.getElementById('icon-moon').classList.toggle('hidden', light);
-    try { localStorage.setItem('ng-theme', theme); } catch (e) {}
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', light ? '#f1f5f9' : '#0f172a');
+    if (save) { try { localStorage.setItem('ng-theme', theme); } catch (e) {} }
     applyChartTheme(light);
+    applyDonutTheme(light);
   }
 
   function toggleTheme() {
     const isLight = document.documentElement.classList.contains('light');
-    applyTheme(isLight ? 'dark' : 'light');
+    applyTheme(isLight ? 'dark' : 'light', true); // pilihan manual disimpan
   }
+
+  function systemTheme() {
+    return window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+  }
+
+  // Ikuti preferensi sistem hanya jika user belum pernah memilih manual
+  window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => {
+    let saved = null;
+    try { saved = localStorage.getItem('ng-theme'); } catch (e) {}
+    if (!saved) applyTheme(systemTheme(), false);
+  });
 
   function applyChartTheme(light) {
     if (!chart) return;
@@ -879,6 +1106,15 @@
     chart.options.scales.y.grid.color = grid;
     chart.options.scales.y.title.color = tick;
     chart.update('none');
+  }
+
+  function applyDonutTheme(light) {
+    if (!donutChart) return;
+    const tick = light ? '#64748b' : '#94a3b8';
+    if (donutChart.options.plugins && donutChart.options.plugins.legend) {
+      donutChart.options.plugins.legend.labels.color = tick;
+    }
+    donutChart.update('none');
   }
 
   // ======================================================================
@@ -955,9 +1191,11 @@
   document.addEventListener('click', (e) => {
     if (e.target.id === 'telegram-modal') closeTelegramModal();
     if (e.target.id === 'about-modal') closeAboutModal();
+    const pop = document.getElementById('type-popover');
+    if (!pop.classList.contains('hidden') && !pop.contains(e.target)) closeTypePopover();
   });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') { closeTelegramModal(); closeAboutModal(); }
+    if (e.key === 'Escape') { closeTelegramModal(); closeAboutModal(); closeTypePopover(); }
   });
 
   // ======================================================================
@@ -975,11 +1213,16 @@
     navigator.serviceWorker.register('/static/sw.js').catch(() => {});
   }
 
-  // Terapkan tema tersimpan (default: dark)
-  try { applyTheme(localStorage.getItem('ng-theme') || 'dark'); } catch (e) { applyTheme('dark'); }
+  // Terapkan tema: Light default mengikuti prefers-color-scheme;
+  // pilihan manual user (localStorage) selalu diutamakan.
+  try {
+    const saved = localStorage.getItem('ng-theme');
+    applyTheme(saved || systemTheme(), !!saved);
+  } catch (e) { applyTheme('light', false); }
 
   connectWS();
   loadAlerts();
+  loadScanInterval();
   tickClock();
   setInterval(tickClock, 1000);
 </script>
