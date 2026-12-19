@@ -1,0 +1,770 @@
+"""NetGuard Monitor - Backend Utama (FastAPI).
+
+Menjalankan:
+    - REST API untuk dashboard (devices, status, alerts, scan, speedtest)
+    - WebSocket /ws untuk data real-time ke frontend
+    - Orkestrasi agent: scanner ARP, diagnostik ping, IDS Scapy,
+      dan bot Telegram — semuanya berjalan di background task.
+    - Static file server untuk frontend/index.html
+
+Aplikasi dapat dijalankan langsung:
+    uvicorn backend.main:app --host 0.0.0.0 --port 8080
+atau melalui run.py di root proyek.
+"""
+
+import asyncio
+import json
+import logging
+import threading
+from collections import deque
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from typing import Dict, List, Optional
+
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from agent import config
+from agent import diagnostics as diag
+from agent import ids as ids_module
+from agent import scanner
+from agent import telegram_bot as tg
+from backend import database as db_mod
+from backend.database import Alert, Device, PingLog, SpeedTestResult
+
+# ---------------------------------------------------------------------
+# Logging
+# ---------------------------------------------------------------------
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+)
+logger = logging.getLogger("netguard.backend")
+
+# ---------------------------------------------------------------------
+# State global (thread-safe-ish; asyncio single-threaded untuk task,
+# IDS berjalan di thread terpisah -> gunakan lock untuk alert queue)
+# ---------------------------------------------------------------------
+_state_lock = threading.Lock()
+
+_devices_cache: List[Dict] = []
+_diagnostics_cache: Dict = {}
+_speedtest_cache: Dict = {}
+
+# Riwayat latency untuk grafik: target_name -> deque[{t, ms}]
+_latency_history: Dict[str, deque] = {
+    "router": deque(maxlen=120),
+    "cloudflare": deque(maxlen=120),
+    "google": deque(maxlen=120),
+}
+
+# Status internet sebelumnya (untuk deteksi transisi putus/pulih)
+_prev_internet_status: str = "unknown"
+
+# Antrian event WebSocket
+_ws_event_queue: "asyncio.Queue" = None  # diinisialisasi di lifespan
+
+# Referensi komponen agent
+_telegram: Optional[tg.TelegramBot] = None
+_ids_detector = None
+
+
+# ---------------------------------------------------------------------
+# WebSocket manager
+# ---------------------------------------------------------------------
+class ConnectionManager:
+    """Mengelola koneksi WebSocket dan broadcast ke semua klien."""
+
+    def __init__(self):
+        self.active: List[WebSocket] = []
+
+    async def connect(self, websocket: WebSocket) -> None:
+        await websocket.accept()
+        self.active.append(websocket)
+        logger.info("WebSocket client terhubung (%d total)", len(self.active))
+
+    def disconnect(self, websocket: WebSocket) -> None:
+        if websocket in self.active:
+            self.active.remove(websocket)
+        logger.info("WebSocket client terputus (%d total)", len(self.active))
+
+    async def broadcast(self, message: Dict) -> None:
+        """Kirim pesan JSON ke semua klien yang terhubung."""
+        if not self.active:
+            return
+        payload = json.dumps(message)
+        dead: List[WebSocket] = []
+        for ws in list(self.active):
+            try:
+                await ws.send_text(payload)
+            except Exception:
+                dead.append(ws)
+        for ws in dead:
+            self.disconnect(ws)
+
+
+manager = ConnectionManager()
+
+
+# ---------------------------------------------------------------------
+# Helper state
+# ---------------------------------------------------------------------
+def _snapshot_state() -> Dict:
+    """Ambil snapshot state terkini untuk dikirim ke klien."""
+    with _state_lock:
+        devices = list(_devices_cache)
+        diagnostics = dict(_diagnostics_cache)
+        speedtest = dict(_speedtest_cache)
+        history = {
+            k: list(v) for k, v in _latency_history.items()
+        }
+
+    return {
+        "type": "state",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "devices": devices,
+        "diagnostics": diagnostics,
+        "speedtest": speedtest,
+        "latency_history": history,
+    }
+
+
+def _push_ws_event(event: Dict) -> None:
+    """Masukkan event ke antrian WebSocket (dipanggil dari thread manapun)."""
+    loop = getattr(_push_ws_event, "_loop", None)
+    if loop is None:
+        return
+    try:
+        asyncio.run_coroutine_threadsafe(
+            _ws_event_queue.put(event), loop
+        )
+    except Exception as exc:
+        logger.debug("Gagal push event WS: %s", exc)
+
+
+# ---------------------------------------------------------------------
+# Fungsi database (blocking -> dijalankan di thread executor)
+# ---------------------------------------------------------------------
+def _known_macs_from_db() -> Dict[str, str]:
+    """Ambil kamus {mac: device_id_str} dari database."""
+    try:
+        with db_mod.db_session() as session:
+            rows = session.query(Device).all()
+            return {d.mac.upper(): str(d.id) for d in rows}
+    except Exception as exc:
+        logger.error("Gagal membaca devices dari DB: %s", exc)
+        return {}
+
+
+def _save_devices(devices: List[Dict], known_macs: Dict[str, str]) -> List[Dict]:
+    """Simpan/update perangkat ke DB; kembalikan daftar yang baru."""
+    new_devices: List[Dict] = []
+    try:
+        with db_mod.db_session() as session:
+            for dev in devices:
+                mac = dev["mac"].upper()
+                existing = session.query(Device).filter(Device.mac == mac).first()
+                if existing:
+                    existing.ip = dev["ip"]
+                    existing.hostname = dev.get("hostname", "")
+                    existing.vendor = dev.get("vendor", "")
+                    existing.status = "Perangkat Dikenal"
+                    existing.last_seen = datetime.now(timezone.utc)
+                else:
+                    row = Device(
+                        mac=mac,
+                        ip=dev["ip"],
+                        hostname=dev.get("hostname", ""),
+                        vendor=dev.get("vendor", ""),
+                        status="Perangkat Asing",
+                        first_seen=datetime.now(timezone.utc),
+                        last_seen=datetime.now(timezone.utc),
+                    )
+                    session.add(row)
+                    session.flush()
+                    entry = dict(dev)
+                    entry["is_new"] = True
+                    entry["status"] = "Perangkat Asing"
+                    entry["device_id"] = row.id
+                    new_devices.append(entry)
+    except Exception as exc:
+        logger.error("Gagal menyimpan devices: %s", exc)
+    return new_devices
+
+
+def _save_ping_logs(diagnostics: Dict) -> None:
+    """Simpan hasil ping ke tabel ping_logs."""
+    try:
+        targets = diagnostics.get("targets", {})
+        with db_mod.db_session() as session:
+            for name, t in targets.items():
+                session.add(
+                    PingLog(
+                        target_name=name,
+                        target_ip=t.get("ip", ""),
+                        latency_ms=t.get("latency_ms"),
+                        packet_loss=t.get("packet_loss", 0.0),
+                        reachable=1 if t.get("reachable") else 0,
+                        created_at=datetime.now(timezone.utc),
+                    )
+                )
+    except Exception as exc:
+        logger.error("Gagal menyimpan ping logs: %s", exc)
+
+
+def _save_alert(alert: Dict) -> int:
+    """Simpan alert ke DB; kembalikan id baris."""
+    try:
+        with db_mod.db_session() as session:
+            row = Alert(
+                kind=alert.get("kind", "info"),
+                severity=alert.get("severity", "info"),
+                title=alert.get("title", ""),
+                description=alert.get("description", ""),
+                attacker_ip=alert.get("attacker_ip") or "",
+                attacker_mac=alert.get("attacker_mac") or "",
+                extra_json=json.dumps(alert.get("extra", {})),
+                timestamp=datetime.now(timezone.utc),
+            )
+            session.add(row)
+            session.flush()
+            return row.id or 0
+    except Exception as exc:
+        logger.error("Gagal menyimpan alert: %s", exc)
+        return 0
+
+
+def _save_speedtest(result: Dict) -> int:
+    """Simpan hasil speedtest ke DB."""
+    try:
+        with db_mod.db_session() as session:
+            row = SpeedTestResult(
+                download_mbps=result.get("download_mbps"),
+                upload_mbps=result.get("upload_mbps"),
+                ping_ms=result.get("ping_ms"),
+                server=result.get("server", ""),
+                ok=1 if result.get("ok") else 0,
+                error=result.get("error", ""),
+                created_at=datetime.now(timezone.utc),
+            )
+            session.add(row)
+            session.flush()
+            return row.id or 0
+    except Exception as exc:
+        logger.error("Gagal menyimpan speedtest: %s", exc)
+        return 0
+
+
+# ---------------------------------------------------------------------
+# Background tasks agent
+# ---------------------------------------------------------------------
+async def scan_loop() -> None:
+    """Loop pemindaian ARP berkala."""
+    loop = asyncio.get_event_loop()
+    while True:
+        try:
+            await asyncio.sleep(config.SCAN_INTERVAL)
+
+            # Jalankan scan di thread terpisah (blocking I/O)
+            known_macs = await loop.run_in_executor(None, _known_macs_from_db)
+            result = await loop.run_in_executor(
+                None, scanner.scan_and_classify, known_macs
+            )
+
+            all_devices = result.get("all", [])
+            new_devices = await loop.run_in_executor(
+                None, _save_devices, all_devices, known_macs
+            )
+
+            # Bangun daftar device final untuk cache (gabung DB + hasil scan)
+            merged = await loop.run_in_executor(None, _merged_devices, all_devices)
+            with _state_lock:
+                global _devices_cache
+                _devices_cache = merged
+
+            # Kirim alert Telegram untuk perangkat asing baru
+            if _telegram and _telegram.enabled:
+                for dev in new_devices:
+                    _telegram.alert_unknown_device(
+                        dev.get("ip", ""), dev.get("mac", ""), dev.get("vendor", "")
+                    )
+                    _push_ws_event({"type": "alert", "alert": {
+                        "kind": "device",
+                        "severity": "warning",
+                        "title": "Perangkat Asing Terdeteksi",
+                        "description": (
+                            f"Perangkat baru {dev.get('ip')} "
+                            f"({dev.get('mac')}) bergabung ke jaringan."
+                        ),
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                    }})
+
+            _push_ws_event(_snapshot_state())
+        except asyncio.CancelledError:
+            break
+        except Exception as exc:
+            logger.error("Error pada scan_loop: %s", exc)
+            await asyncio.sleep(5)
+
+
+def _merged_devices(scanned: List[Dict]) -> List[Dict]:
+    """Gabungkan hasil scan terbaru dengan data historis dari DB.
+
+    Status "Perangkat Asing" hanya berlaku pada scan pertama kali
+    perangkat terlihat; setelah itu DB menandainya "Perangkat Dikenal".
+    """
+    try:
+        with db_mod.db_session() as session:
+            rows = session.query(Device).all()
+            db_map = {d.mac.upper(): d.to_dict() for d in rows}
+    except Exception:
+        db_map = {}
+
+    merged: Dict[str, Dict] = {}
+    for dev in scanned:
+        mac = dev["mac"].upper()
+        row = db_map.get(mac)
+        status = (row or {}).get("status", "Perangkat Dikenal")
+        entry = dict(row) if row else {}
+        entry.update(
+            {
+                "ip": dev["ip"],
+                "mac": mac,
+                "hostname": dev.get("hostname", ""),
+                "vendor": dev.get("vendor", ""),
+                "status": status,
+                "last_seen": dev.get("last_seen", ""),
+                "is_new": status == "Perangkat Asing",
+            }
+        )
+        merged[mac] = entry
+    # Sertakan perangkat DB yang tidak muncul di scan terakhir
+    for mac, row in db_map.items():
+        if mac not in merged:
+            merged[mac] = row
+    return sorted(merged.values(), key=lambda d: d.get("ip", ""))
+
+
+async def diagnostics_loop() -> None:
+    """Loop ping diagnostik berkala."""
+    loop = asyncio.get_event_loop()
+    global _prev_internet_status
+
+    while True:
+        try:
+            await asyncio.sleep(config.PING_INTERVAL)
+
+            result = await loop.run_in_executor(None, diag.collect_diagnostics)
+            await loop.run_in_executor(None, _save_ping_logs, result)
+
+            # Update riwayat latency untuk grafik
+            ts = result.get("timestamp", "")
+            with _state_lock:
+                global _diagnostics_cache
+                _diagnostics_cache = result
+                for name, t in result.get("targets", {}).items():
+                    # "Cloudflare DNS" -> "cloudflare", "Google DNS" -> "google"
+                    key = name.lower().split()[0]
+                    if key in _latency_history and t.get("latency_ms") is not None:
+                        _latency_history[key].append(
+                            {"t": ts, "ms": round(t["latency_ms"], 1)}
+                        )
+
+            # Deteksi transisi status internet -> alert Telegram
+            current_status = result.get("overall_status", "unknown")
+            if _telegram:
+                if current_status == "critical" and _prev_internet_status not in ("critical", "unknown"):
+                    _telegram.alert_internet_down(
+                        result.get("root_cause", ""), result.get("detail", "")
+                    )
+                elif current_status == "ok" and _prev_internet_status == "critical":
+                    _telegram.alert_internet_restored()
+            _prev_internet_status = current_status
+
+            _push_ws_event(_snapshot_state())
+        except asyncio.CancelledError:
+            break
+        except Exception as exc:
+            logger.error("Error pada diagnostics_loop: %s", exc)
+            await asyncio.sleep(3)
+
+
+# ---------------------------------------------------------------------
+# IDS callback
+# ---------------------------------------------------------------------
+def _on_ids_alert(alert: Dict) -> None:
+    """Dipanggil dari thread IDS saat serangan terdeteksi."""
+    alert_id = _save_alert(alert)
+    enriched = dict(alert)
+    enriched["id"] = alert_id
+
+    _push_ws_event({"type": "alert", "alert": enriched})
+
+    if _telegram and _telegram.enabled:
+        _telegram.alert_security(
+            alert.get("title", "Peringatan Keamanan"),
+            alert.get("description", ""),
+            alert.get("severity", "high"),
+        )
+
+
+# ---------------------------------------------------------------------
+# Callback Telegram (untuk perintah /status /devices /speedtest)
+# ---------------------------------------------------------------------
+def _tg_status_text() -> str:
+    """Format status jaringan untuk balasan /status."""
+    with _state_lock:
+        diag_data = dict(_diagnostics_cache)
+        devices = list(_devices_cache)
+
+    if not diag_data:
+        return "⏳ Data status belum tersedia. Tunggu beberapa detik."
+
+    lines = ["📊 <b>Status Jaringan NetGuard</b>\n"]
+    root = diag_data.get("root_cause", "Tidak Diketahui")
+    lines.append(f"• Diagnosis: <b>{root}</b>")
+    lines.append(f"• Detail: {diag_data.get('detail', '')}\n")
+
+    for name, t in diag_data.get("targets", {}).items():
+        label = {"router": "Router", "cloudflare": "Cloudflare DNS", "google": "Google DNS"}.get(name, name)
+        lat = t.get("latency_ms")
+        loss = t.get("packet_loss", 0)
+        if t.get("reachable"):
+            lines.append(f"• {label}: {lat:.0f} ms | loss {loss:.0f}%")
+        else:
+            lines.append(f"• {label}: <b>TIDAK TERJANGKAU</b>")
+
+    unknown = [d for d in devices if d.get("status") == "Perangkat Asing"]
+    lines.append(f"\n• Perangkat terhubung: {len(devices)}")
+    lines.append(f"• Perangkat asing: {len(unknown)}")
+    return "\n".join(lines)
+
+
+def _tg_devices_text() -> str:
+    """Format daftar perangkat untuk balasan /devices."""
+    with _state_lock:
+        devices = list(_devices_cache)
+
+    if not devices:
+        return "🔍 Belum ada data perangkat. Scan sedang berjalan..."
+
+    lines = [f"📱 <b>Perangkat Terhubung ({len(devices)})</b>\n"]
+    for d in devices[:30]:  # batasi 30 perangkat agar pesan tidak terlalu panjang
+        status_icon = "⚠️" if d.get("status") == "Perangkat Asing" else "✅"
+        host = d.get("hostname") or "-"
+        lines.append(
+            f"{status_icon} <code>{d.get('ip','')}</code> | {d.get('mac','')}\n"
+            f"   Vendor: {d.get('vendor','-')} | Host: {host}"
+        )
+    if len(devices) > 30:
+        lines.append(f"\n... dan {len(devices) - 30} perangkat lainnya.")
+    return "\n".join(lines)
+
+
+def _tg_speedtest_text() -> str:
+    """Jalankan speedtest dan format hasilnya."""
+    try:
+        result = diag.run_speedtest(timeout=120)
+        _save_speedtest(result)
+        with _state_lock:
+            global _speedtest_cache
+            _speedtest_cache = dict(result)
+            _speedtest_cache["timestamp"] = datetime.now(timezone.utc).isoformat()
+        _push_ws_event(_snapshot_state())
+
+        if not result.get("ok"):
+            return f"❌ Speedtest gagal: {result.get('error', 'tidak diketahui')}"
+
+        dl = result.get("download_mbps")
+        ul = result.get("upload_mbps")
+        ping = result.get("ping_ms")
+        return (
+            "⚡ <b>Hasil Speedtest</b>\n\n"
+            f"• Download: <b>{dl:.2f} Mbps</b>\n"
+            f"• Upload: <b>{ul:.2f} Mbps</b>\n"
+            f"• Ping: <b>{ping:.0f} ms</b>\n"
+            f"• Server: {result.get('server','-')}"
+        )
+    except Exception as exc:
+        logger.error("Speedtest via Telegram gagal: %s", exc)
+        return f"❌ Speedtest error: {exc}"
+
+
+# ---------------------------------------------------------------------
+# Background broadcaster
+# ---------------------------------------------------------------------
+async def broadcast_loop() -> None:
+    """Kirim snapshot state ke WebSocket secara berkala."""
+    while True:
+        try:
+            await asyncio.sleep(config.BROADCAST_INTERVAL)
+            await manager.broadcast(_snapshot_state())
+        except asyncio.CancelledError:
+            break
+        except Exception as exc:
+            logger.error("Error broadcast_loop: %s", exc)
+
+
+async def ws_event_loop() -> None:
+    """Teruskan event dari antrian ke semua WebSocket client."""
+    while True:
+        try:
+            event = await _ws_event_queue.get()
+            await manager.broadcast(event)
+        except asyncio.CancelledError:
+            break
+        except Exception as exc:
+            logger.error("Error ws_event_loop: %s", exc)
+
+
+# ---------------------------------------------------------------------
+# Lifespan & startup
+# ---------------------------------------------------------------------
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Startup & shutdown orchestrator."""
+    global _telegram, _ids_detector
+
+    logger.info("=== NetGuard Monitor memulai ===")
+    db_mod.init_db()
+    logger.info("Database siap: %s", config.DATABASE_URL)
+
+    # Inisialisasi antrian event WebSocket & loop referensi
+    # (agar thread IDS/Telegram bisa push event dengan aman)
+    global _ws_event_queue
+    _ws_event_queue = asyncio.Queue()
+    _push_ws_event._loop = asyncio.get_event_loop()  # type: ignore[attr-defined]
+
+    if not config.running_as_admin():
+        if config.is_windows():
+            logger.warning(
+                "Aplikasi berjalan TANPA hak Administrator. "
+                "Untuk hasil optimal: install Npcap (npcap.com) lalu "
+                "jalankan ulang sebagai Administrator."
+            )
+        else:
+            logger.warning(
+                "Aplikasi berjalan TANPA root. "
+                "Jalankan 'sudo python run.py' untuk ARP scan & IDS optimal."
+            )
+
+    # --- IDS (thread terpisah) ---
+    loop = asyncio.get_event_loop()
+    _ids_detector = ids_module.get_detector(on_alert=_on_ids_alert)
+
+    def _start_ids():
+        from agent.scanner import detect_gateway
+        gw = detect_gateway()
+        _ids_detector.start(interface=config.interface_hint() or None, gateway_ip=gw)
+
+    await loop.run_in_executor(None, _start_ids)
+
+    # --- Telegram Bot ---
+    _telegram = tg.TelegramBot(
+        on_status=_tg_status_text,
+        on_devices=_tg_devices_text,
+        on_speedtest=_tg_speedtest_text,
+    )
+    await loop.run_in_executor(None, _telegram.start)
+
+    # --- Background tasks ---
+    tasks = [
+        asyncio.create_task(scan_loop(), name="scan_loop"),
+        asyncio.create_task(diagnostics_loop(), name="diagnostics_loop"),
+        asyncio.create_task(broadcast_loop(), name="broadcast_loop"),
+        asyncio.create_task(ws_event_loop(), name="ws_event_loop"),
+    ]
+
+    # Trigger scan awal segera (tanpa menunggu interval)
+    async def initial_scan():
+        await asyncio.sleep(2)
+        try:
+            known_macs = await loop.run_in_executor(None, _known_macs_from_db)
+            result = await loop.run_in_executor(None, scanner.scan_and_classify, known_macs)
+            new_devices = await loop.run_in_executor(None, _save_devices, result.get("all", []), known_macs)
+            merged = await loop.run_in_executor(None, _merged_devices, result.get("all", []))
+            with _state_lock:
+                global _devices_cache
+                _devices_cache = merged
+            if _telegram and _telegram.enabled:
+                for dev in new_devices:
+                    _telegram.alert_unknown_device(dev.get("ip", ""), dev.get("mac", ""), dev.get("vendor", ""))
+        except Exception as exc:
+            logger.error("Initial scan gagal: %s", exc)
+
+    tasks.append(asyncio.create_task(initial_scan(), name="initial_scan"))
+
+    logger.info("Semua service background aktif. Dashboard: http://localhost:%d", config.BACKEND_PORT)
+
+    yield
+
+    # --- Shutdown ---
+    logger.info("NetGuard Monitor shutdown...")
+    for t in tasks:
+        t.cancel()
+    if _ids_detector:
+        _ids_detector.stop()
+    if _telegram:
+        _telegram.stop()
+
+
+# ---------------------------------------------------------------------
+# Aplikasi FastAPI
+# ---------------------------------------------------------------------
+app = FastAPI(title="NetGuard Monitor API", version="1.0.0", lifespan=lifespan)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+# ---------------------------------------------------------------------
+# REST API Endpoints
+# ---------------------------------------------------------------------
+@app.get("/api/status")
+async def api_status():
+    """Status kesehatan jaringan terkini."""
+    with _state_lock:
+        return {
+            "diagnostics": _diagnostics_cache,
+            "overall_status": _diagnostics_cache.get("overall_status", "unknown"),
+            "root_cause": _diagnostics_cache.get("root_cause", "Tidak Diketahui"),
+            "detail": _diagnostics_cache.get("detail", ""),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }
+
+
+@app.get("/api/devices")
+async def api_devices():
+    """Daftar perangkat yang terhubung."""
+    with _state_lock:
+        return {"devices": list(_devices_cache), "count": len(_devices_cache)}
+
+
+@app.get("/api/alerts")
+async def api_alerts(limit: int = 100):
+    """Riwayat alert keamanan (terbaru dulu)."""
+    try:
+        with db_mod.db_session() as session:
+            rows = (
+                session.query(Alert)
+                .order_by(Alert.timestamp.desc())
+                .limit(min(limit, 500))
+                .all()
+            )
+            return {"alerts": [r.to_dict() for r in rows]}
+    except Exception as exc:
+        logger.error("Gagal mengambil alerts: %s", exc)
+        return {"alerts": [], "error": str(exc)}
+
+
+@app.get("/api/speedtest/latest")
+async def api_speedtest_latest():
+    """Hasil speedtest terakhir."""
+    with _state_lock:
+        return _speedtest_cache or {"ok": False, "error": "Belum ada data speedtest"}
+
+
+@app.post("/api/scan")
+async def api_trigger_scan():
+    """Picu pemindaian ARP ulang secara manual."""
+    loop = asyncio.get_event_loop()
+
+    def _do_scan():
+        known_macs = _known_macs_from_db()
+        result = scanner.scan_and_classify(known_macs)
+        new_devices = _save_devices(result.get("all", []), known_macs)
+        merged = _merged_devices(result.get("all", []))
+        with _state_lock:
+            global _devices_cache
+            _devices_cache = merged
+        return {"scanned": len(result.get("all", [])), "new_devices": len(new_devices)}
+
+    try:
+        outcome = await loop.run_in_executor(None, _do_scan)
+        _push_ws_event(_snapshot_state())
+        return {"ok": True, **outcome}
+    except Exception as exc:
+        logger.error("Manual scan gagal: %s", exc)
+        return {"ok": False, "error": str(exc)}
+
+
+@app.post("/api/speedtest")
+async def api_trigger_speedtest():
+    """Jalankan speedtest secara manual."""
+    loop = asyncio.get_event_loop()
+
+    def _do_speedtest():
+        result = diag.run_speedtest(timeout=120)
+        _save_speedtest(result)
+        with _state_lock:
+            global _speedtest_cache
+            _speedtest_cache = dict(result)
+            _speedtest_cache["timestamp"] = datetime.now(timezone.utc).isoformat()
+        _push_ws_event(_snapshot_state())
+        return result
+
+    try:
+        result = await loop.run_in_executor(None, _do_speedtest)
+        return {"ok": True, "result": result}
+    except Exception as exc:
+        logger.error("Manual speedtest gagal: %s", exc)
+        return {"ok": False, "error": str(exc)}
+
+
+@app.get("/api/ping-history")
+async def api_ping_history():
+    """Riwayat latency untuk grafik."""
+    with _state_lock:
+        return {
+            "latency_history": {k: list(v) for k, v in _latency_history.items()}
+        }
+
+
+# ---------------------------------------------------------------------
+# WebSocket
+# ---------------------------------------------------------------------
+@app.websocket("/ws")
+async def websocket_endpoint(websocket: WebSocket):
+    """Endpoint WebSocket untuk streaming data real-time."""
+    await manager.connect(websocket)
+    try:
+        # Kirim snapshot awal segera setelah connect
+        await websocket.send_text(json.dumps(_snapshot_state()))
+        while True:
+            # Tunggu pesan dari klien (ping/pong sederhana)
+            data = await websocket.receive_text()
+            if data == "ping":
+                await websocket.send_text(json.dumps({"type": "pong"}))
+    except WebSocketDisconnect:
+        manager.disconnect(websocket)
+    except Exception as exc:
+        logger.debug("WebSocket error: %s", exc)
+        manager.disconnect(websocket)
+
+
+# ---------------------------------------------------------------------
+# Static files (frontend)
+# ---------------------------------------------------------------------
+FRONTEND_DIR = config.ROOT_DIR / "frontend"
+
+if FRONTEND_DIR.exists():
+    app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
+
+    @app.get("/")
+    async def serve_index():
+        """Sajikan dashboard utama."""
+        return FileResponse(str(FRONTEND_DIR / "index.html"))
+else:
+    @app.get("/")
+    async def no_frontend():
+        return {
+            "message": "Frontend tidak ditemukan. Pastikan folder frontend/ ada.",
+            "api_docs": "/docs",
+        }

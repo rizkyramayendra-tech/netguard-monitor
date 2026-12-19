@@ -1,0 +1,186 @@
+"""Lapisan database NetGuard Monitor.
+
+Menggunakan SQLAlchemy dengan SQLite. Menyimpan:
+    - devices   : perangkat yang pernah terdeteksi di jaringan
+    - alerts    : log peringatan keamanan (IDS) & jaringan
+    - ping_logs : riwayat pengukuran latency/packet loss
+"""
+
+import json
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from typing import Dict, List, Optional
+
+from sqlalchemy import (
+    Column,
+    DateTime,
+    Float,
+    Integer,
+    String,
+    Text,
+    create_engine,
+)
+from sqlalchemy.orm import declarative_base, sessionmaker
+
+from agent import config
+
+Base = declarative_base()
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+# ---------------------------------------------------------------------
+# Model tabel
+# ---------------------------------------------------------------------
+class Device(Base):
+    """Perangkat yang terdeteksi di jaringan lokal."""
+
+    __tablename__ = "devices"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    mac = Column(String(17), unique=True, nullable=False, index=True)
+    ip = Column(String(45), nullable=False)
+    hostname = Column(String(255), default="")
+    vendor = Column(String(255), default="")
+    status = Column(String(50), default="Perangkat Dikenal")
+    first_seen = Column(DateTime, default=_utcnow)
+    last_seen = Column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+    def to_dict(self) -> Dict:
+        return {
+            "id": self.id,
+            "mac": self.mac,
+            "ip": self.ip,
+            "hostname": self.hostname or "",
+            "vendor": self.vendor or "",
+            "status": self.status or "Perangkat Dikenal",
+            "first_seen": self.first_seen.isoformat() if self.first_seen else "",
+            "last_seen": self.last_seen.isoformat() if self.last_seen else "",
+        }
+
+
+class Alert(Base):
+    """Log peringatan keamanan & kejadian jaringan."""
+
+    __tablename__ = "alerts"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    kind = Column(String(50), nullable=False, index=True)  # ids / network / info
+    severity = Column(String(20), default="info")          # info|warning|critical
+    title = Column(String(255), nullable=False)
+    description = Column(Text, default="")
+    attacker_ip = Column(String(45), default="")
+    attacker_mac = Column(String(17), default="")
+    extra_json = Column(Text, default="{}")
+    timestamp = Column(DateTime, default=_utcnow, index=True)
+
+    def to_dict(self) -> Dict:
+        try:
+            extra = json.loads(self.extra_json or "{}")
+        except (ValueError, TypeError):
+            extra = {}
+        return {
+            "id": self.id,
+            "kind": self.kind,
+            "severity": self.severity,
+            "title": self.title,
+            "description": self.description or "",
+            "attacker_ip": self.attacker_ip or "",
+            "attacker_mac": self.attacker_mac or "",
+            "extra": extra,
+            "timestamp": self.timestamp.isoformat() if self.timestamp else "",
+        }
+
+
+class PingLog(Base):
+    """Riwayat pengukuran ping per target."""
+
+    __tablename__ = "ping_logs"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    target_name = Column(String(50), nullable=False)
+    target_ip = Column(String(45), nullable=False)
+    latency_ms = Column(Float, nullable=True)
+    packet_loss = Column(Float, default=0.0)
+    reachable = Column(Integer, default=1)  # 0/1
+    created_at = Column(DateTime, default=_utcnow, index=True)
+
+    def to_dict(self) -> Dict:
+        return {
+            "id": self.id,
+            "target_name": self.target_name,
+            "target_ip": self.target_ip,
+            "latency_ms": self.latency_ms,
+            "packet_loss": self.packet_loss,
+            "reachable": bool(self.reachable),
+            "timestamp": self.created_at.isoformat() if self.created_at else "",
+        }
+
+
+class SpeedTestResult(Base):
+    """Hasil pengukuran kecepatan internet."""
+
+    __tablename__ = "speedtest_results"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    download_mbps = Column(Float, nullable=True)
+    upload_mbps = Column(Float, nullable=True)
+    ping_ms = Column(Float, nullable=True)
+    server = Column(String(255), default="")
+    ok = Column(Integer, default=0)
+    error = Column(Text, default="")
+    created_at = Column(DateTime, default=_utcnow)
+
+    def to_dict(self) -> Dict:
+        return {
+            "id": self.id,
+            "download_mbps": self.download_mbps,
+            "upload_mbps": self.upload_mbps,
+            "ping_ms": self.ping_ms,
+            "server": self.server or "",
+            "ok": bool(self.ok),
+            "error": self.error or "",
+            "timestamp": self.created_at.isoformat() if self.created_at else "",
+        }
+
+
+# ---------------------------------------------------------------------
+# Engine & session
+# ---------------------------------------------------------------------
+engine = create_engine(
+    config.DATABASE_URL,
+    connect_args={"check_same_thread": False},
+    echo=False,
+)
+
+SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+
+
+def init_db() -> None:
+    """Buat semua tabel jika belum ada."""
+    Base.metadata.create_all(bind=engine)
+
+
+def get_db():
+    """Dependency FastAPI: sediakan session database."""
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+@contextmanager
+def db_session():
+    """Context manager sederhana untuk dipakai di luar request."""
+    db = SessionLocal()
+    try:
+        yield db
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()

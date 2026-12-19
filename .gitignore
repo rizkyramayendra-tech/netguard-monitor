@@ -1,0 +1,40 @@
+# =====================================================================
+# NetGuard Monitor - .gitignore
+# =====================================================================
+
+# Lingkungan virtual Python
+venv/
+.venv/
+env/
+
+# Cache & file hasil kompilasi Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+
+# File environment & rahasia (JANGAN PERNAH di-commit!)
+.env
+.env.*
+!.env.example
+
+# Database SQLite lokal
+*.db
+*.db-journal
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# Log & artefak runtime
+*.log
+logs/
+netguard_state.json
+
+# File OS / Editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp

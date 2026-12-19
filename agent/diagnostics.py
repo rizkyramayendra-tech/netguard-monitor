@@ -1,0 +1,372 @@
+"""Diagnostik jaringan: ping, latency, packet loss, dan speedtest.
+
+Memantau konektivitas ke Gateway (Router) dan DNS publik
+(Cloudflare 1.1.1.1 & Google 8.8.8.8), lalu mendiagnosis akar masalah
+secara otomatis dalam Bahasa Indonesia:
+
+    - "Router/WiFi Bermasalah"  : gateway tidak terjangkau
+    - "ISP/Internet Terputus"   : gateway OK tapi internet tidak jalan
+    - "Jaringan Normal"         : semua target terjangkau
+"""
+
+import logging
+import platform
+import re
+import shutil
+import statistics
+import subprocess
+import time
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Dict, List, Optional
+
+from . import config
+
+logger = logging.getLogger("netguard.diagnostics")
+
+
+# ---------------------------------------------------------------------
+# Struktur data hasil pengukuran
+# ---------------------------------------------------------------------
+@dataclass
+class PingResult:
+    """Hasil satu kali pengukuran ping ke sebuah target."""
+
+    target_name: str
+    target_ip: str
+    latency_ms: Optional[float]
+    packet_loss: float          # persen 0-100
+    reachable: bool
+    timestamp: str = field(
+        default_factory=lambda: datetime.now(timezone.utc).isoformat()
+    )
+    error: str = ""
+
+
+# ---------------------------------------------------------------------
+# Utilitas ping lintas platform
+# ---------------------------------------------------------------------
+def _ping_command(target: str, count: int = 4) -> List[str]:
+    """Bangun perintah ping sesuai OS."""
+    if platform.system() == "Windows":
+        # -n = jumlah, -w = timeout per paket (ms)
+        return ["ping", "-n", str(count), "-w", "2000", target]
+    # Linux/macOS: -c = jumlah, -W = timeout per paket (detik)
+    return ["ping", "-c", str(count), "-W", "2", target]
+
+
+def _parse_ping_output(output: str, is_windows: bool) -> tuple:
+    """Ekstrak latency rata-rata (ms) dan packet loss (%) dari output ping.
+
+    Mengembalikan (avg_latency_ms atau None, packet_loss_percent).
+    """
+    avg_latency: Optional[float] = None
+    loss_pct = 100.0
+
+    text = output.replace("\r", "")
+
+    # --- Packet loss -------------------------------------------------
+    if is_windows:
+        m = re.search(r"Lost\s*=\s*(\d+)(?:\s*\((\d+)%\))?", text)
+        if m:
+            pct = m.group(2)
+            loss_pct = float(pct) if pct is not None else 0.0
+        else:
+            m = re.search(r"(\d+)%\s*loss", text, re.IGNORECASE)
+            if m:
+                loss_pct = float(m.group(1))
+    else:
+        m = re.search(r"(\d+(?:\.\d+)?)%\s*packet loss", text)
+        if m:
+            loss_pct = float(m.group(1))
+
+    # --- Latency rata-rata ------------------------------------------
+    if is_windows:
+        # "Average = 12ms", "Rata-rata = 12ms", atau statistik per paket
+        m = re.search(r"(?:Average|Rata-rata|Rata-rata)\s*=\s*(\d+(?:\.\d+)?)\s*ms", text)
+        if m:
+            avg_latency = float(m.group(1))
+        else:
+            # Fallback: ambil rata-rata dari "time<12ms" / "time=12ms"
+            times = [float(t) for t in re.findall(r"time[=<](\d+(?:\.\d+)?)\s*ms", text)]
+            if times:
+                avg_latency = statistics.mean(times)
+    else:
+        m = re.search(r"(?:rtt|round-trip).*?=\s*([\d.]+)/([\d.]+)/([\d.]+)/([\d.]+)\s*ms", text)
+        if m:
+            avg_latency = float(m.group(2))  # rata-rata = field kedua
+        else:
+            m = re.search(r"min/avg/max[^=]*=\s*([\d.]+)/([\d.]+)/([\d.]+)/([\d.]+)", text)
+            if m:
+                avg_latency = float(m.group(2))
+
+    reachable = loss_pct < 100.0 and avg_latency is not None
+    return avg_latency, loss_pct, reachable
+
+
+def ping_target(name: str, ip: str, count: int = 4) -> PingResult:
+    """Ping satu target dan kembalikan PingResult terstruktur."""
+    is_windows = platform.system() == "Windows"
+    cmd = _ping_command(ip, count)
+
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=count * 3 + 5,
+        )
+        output = proc.stdout + proc.stderr
+    except FileNotFoundError:
+        return PingResult(name, ip, None, 100.0, False, error="Perintah ping tidak ditemukan")
+    except subprocess.TimeoutExpired:
+        return PingResult(name, ip, None, 100.0, False, error="Ping timeout")
+    except Exception as exc:
+        return PingResult(name, ip, None, 100.0, False, error=str(exc))
+
+    avg_latency, loss_pct, reachable = _parse_ping_output(output, is_windows)
+
+    return PingResult(
+        target_name=name,
+        target_ip=ip,
+        latency_ms=avg_latency,
+        packet_loss=loss_pct,
+        reachable=reachable,
+        error="" if reachable else "Target tidak dapat dijangkau",
+    )
+
+
+# ---------------------------------------------------------------------
+# Diagnosa otomatis dalam Bahasa Indonesia
+# ---------------------------------------------------------------------
+def _status_level(result: PingResult) -> str:
+    """Klasifikasi status target: 'ok' | 'warning' | 'critical'."""
+    if not result.reachable:
+        return "critical"
+    if result.packet_loss >= 20 or (result.latency_ms and result.latency_ms > 150):
+        return "warning"
+    return "ok"
+
+
+def diagnose(results: Dict[str, PingResult]) -> Dict[str, str]:
+    """Tentukan akar masalah jaringan dari hasil ping.
+
+    Logika:
+        - Gateway gagal  -> "Router/WiFi Bermasalah"
+        - Gateway OK, DNS publik gagal -> "ISP/Internet Terputus"
+        - Semua OK       -> "Jaringan Normal"
+    """
+    gateway = next((r for r in results.values() if r.target_name == "router"), None)
+
+    public_dns = [r for r in results.values() if r.target_name != "router"]
+
+    if gateway is None:
+        return {"root_cause": "Tidak Diketahui", "detail": "Target gateway tidak ditemukan."}
+
+    if not gateway.reachable or _status_level(gateway) == "critical":
+        return {
+            "root_cause": "Router/WiFi Bermasalah",
+            "detail": (
+                f"Gateway {gateway.target_ip} tidak dapat dijangkau "
+                f"(packet loss {gateway.packet_loss:.0f}%). "
+                "Periksa kabel LAN, sinyal WiFi, atau restart router."
+            ),
+        }
+
+    # Gateway OK -> periksa internet publik
+    dns_ok = [r for r in public_dns if r.reachable]
+    if not dns_ok:
+        return {
+            "root_cause": "ISP/Internet Terputus",
+            "detail": (
+                "Router masih merespons, tetapi koneksi internet publik "
+                "(DNS 1.1.1.1 & 8.8.8.8) terputus. Masalah kemungkinan "
+                "ada pada ISP/Modem. Coba restart modem atau hubungi provider."
+            ),
+        }
+
+    worst = max((_status_level(r) for r in public_dns), key=lambda s: {"ok": 0, "warning": 1, "critical": 2}[s])
+    if worst == "warning":
+        return {
+            "root_cause": "Koneksi Lambat/ Tidak Stabil",
+            "detail": "Internet terhubung tetapi latency/packet loss tinggi.",
+        }
+
+    return {
+        "root_cause": "Jaringan Normal",
+        "detail": "Semua target (Router, Cloudflare DNS, Google DNS) terjangkau normal.",
+    }
+
+
+# ---------------------------------------------------------------------
+# Speedtest
+# ---------------------------------------------------------------------
+def run_speedtest(timeout: int = 120) -> Dict:
+    """Jalankan speedtest-cli dan kembalikan hasil download/upload.
+
+    Mengembalikan dict dengan kunci: ok, download_mbps, upload_mbps,
+    ping_ms, server, error. Semua pesan error dalam Bahasa Indonesia.
+    """
+    cli = shutil.which("speedtest-cli")
+
+    # Jika speedtest-cli tidak ada di PATH, coba modul python speedtest
+    if not cli:
+        try:
+            import speedtest as _speedtest_module  # type: ignore
+
+            st = _speedtest_module.Speedtest()
+            st.get_best_server()
+            st.download()
+            st.upload()
+            return {
+                "ok": True,
+                "download_mbps": round(st.results.download / 1_000_000, 2),
+                "upload_mbps": round(st.results.upload / 1_000_000, 2),
+                "ping_ms": round(st.results.ping, 1),
+                "server": st.results.server.get("name", ""),
+                "error": "",
+            }
+        except Exception:
+            return {
+                "ok": False,
+                "download_mbps": None,
+                "upload_mbps": None,
+                "ping_ms": None,
+                "server": "",
+                "error": (
+                    "speedtest-cli belum terinstal. "
+                    "Jalankan: pip install speedtest-cli"
+                ),
+            }
+
+    try:
+        proc = subprocess.run(
+            [cli, "--simple"],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+        output = proc.stdout + proc.stderr
+
+        if proc.returncode != 0:
+            return {
+                "ok": False,
+                "download_mbps": None,
+                "upload_mbps": None,
+                "ping_ms": None,
+                "server": "",
+                "error": f"speedtest-cli gagal: {output.strip()[:300]}",
+            }
+
+        download = upload = ping = None
+        server = ""
+
+        for line in output.splitlines():
+            line = line.strip()
+            m = re.search(r"Ping:\s*([\d.]+)\s*ms", line, re.IGNORECASE)
+            if m:
+                ping = float(m.group(1))
+            m = re.search(r"Download:\s*([\d.]+)\s*Mbit/s", line, re.IGNORECASE)
+            if m:
+                download = float(m.group(1))
+            m = re.search(r"Upload:\s*([\d.]+)\s*Mbit/s", line, re.IGNORECASE)
+            if m:
+                upload = float(m.group(1))
+
+        # Format alternatif speedtest-cli versi lama
+        if download is None:
+            m = re.search(r"Download:\s*([\d.]+)\s*([KMG]?)bps", output, re.IGNORECASE)
+            if m:
+                val = float(m.group(1))
+                unit = m.group(2).upper()
+                factor = {"K": 1e-3, "M": 1.0, "G": 1e3}.get(unit, 1e-6)
+                download = val * factor
+
+        return {
+            "ok": download is not None or upload is not None,
+            "download_mbps": download,
+            "upload_mbps": upload,
+            "ping_ms": ping,
+            "server": server,
+            "error": "" if (download or upload) else "Output speedtest tidak dikenali",
+        }
+    except FileNotFoundError:
+        return {
+            "ok": False,
+            "download_mbps": None,
+            "upload_mbps": None,
+            "ping_ms": None,
+            "server": "",
+            "error": "Perintah speedtest-cli tidak ditemukan.",
+        }
+    except subprocess.TimeoutExpired:
+        return {
+            "ok": False,
+            "download_mbps": None,
+            "upload_mbps": None,
+            "ping_ms": None,
+            "server": "",
+            "error": "Speedtest melebihi batas waktu (timeout).",
+        }
+    except Exception as exc:
+        return {
+            "ok": False,
+            "download_mbps": None,
+            "upload_mbps": None,
+            "ping_ms": None,
+            "server": "",
+            "error": f"Speedtest error: {exc}",
+        }
+
+
+# ---------------------------------------------------------------------
+# Orkestrasi satu siklus diagnostik
+# ---------------------------------------------------------------------
+def collect_diagnostics() -> Dict:
+    """Kumpulkan ping ke gateway & DNS publik lalu buat diagnosa."""
+    from .scanner import detect_gateway
+
+    gateway_ip = detect_gateway() or "192.168.1.1"
+
+    targets: Dict[str, str] = {"router": gateway_ip}
+    targets.update(config.PUBLIC_DNS_TARGETS)
+
+    results: Dict[str, PingResult] = {}
+    for name, ip in targets.items():
+        results[name] = ping_target(name, ip, count=4)
+
+    diagnosis = diagnose(results)
+
+    return {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "gateway_ip": gateway_ip,
+        "targets": {
+            name: {
+                "ip": r.target_ip,
+                "latency_ms": r.latency_ms,
+                "packet_loss": r.packet_loss,
+                "reachable": r.reachable,
+                "status": _status_level(r),
+                "error": r.error,
+            }
+            for name, r in results.items()
+        },
+        "root_cause": diagnosis["root_cause"],
+        "detail": diagnosis["detail"],
+        "overall_status": _overall_status(results),
+    }
+
+
+def _overall_status(results: Dict[str, PingResult]) -> str:
+    """Status keseluruhan: ok | warning | critical."""
+    levels = [_status_level(r) for r in results.values()]
+    if "critical" in levels:
+        return "critical"
+    if "warning" in levels:
+        return "warning"
+    return "ok"
+
+
+def quick_ping(ip: str, count: int = 2) -> PingResult:
+    """Ping cepat satu target (untuk keperluan internal)."""
+    return ping_target("target", ip, count=count)
