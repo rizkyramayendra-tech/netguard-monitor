@@ -37,6 +37,14 @@ class Notifier:
         on_shutdown: Optional[Callable[[], str]] = None,
         on_block: Optional[Callable[[str], str]] = None,
         on_unblock: Optional[Callable[[str], str]] = None,
+        on_top: Optional[Callable[[], str]] = None,
+        on_audit: Optional[Callable[[str], str]] = None,
+        on_trust: Optional[Callable[[str], str]] = None,
+        on_alias: Optional[Callable[[str], str]] = None,
+        on_wake: Optional[Callable[[str], str]] = None,
+        on_cleanup: Optional[Callable[[], str]] = None,
+        on_doctor: Optional[Callable[[], str]] = None,
+        on_ai: Optional[Callable[[str], str]] = None,
     ):
         self._on_status = on_status
         self._on_devices = on_devices
@@ -51,9 +59,20 @@ class Notifier:
         self._on_shutdown = on_shutdown
         self._on_block = on_block
         self._on_unblock = on_unblock
+        self._on_top = on_top
+        self._on_audit = on_audit
+        self._on_trust = on_trust
+        self._on_alias = on_alias
+        self._on_wake = on_wake
+        self._on_cleanup = on_cleanup
+        self._on_doctor = on_doctor
+        self._on_ai = on_ai
 
         self._bot: Optional[tg.TelegramBot] = None
         self._lock = threading.Lock()
+
+        # Snapshot settings (referensi dict backend) untuk AI Analyst
+        self.ai_settings: dict = {}
 
         # Kredensial aktif
         self._token = ""
@@ -124,6 +143,14 @@ class Notifier:
                     on_shutdown=self._on_shutdown,
                     on_block=self._on_block,
                     on_unblock=self._on_unblock,
+                    on_top=self._on_top,
+                    on_audit=self._on_audit,
+                    on_trust=self._on_trust,
+                    on_alias=self._on_alias,
+                    on_wake=self._on_wake,
+                    on_cleanup=self._on_cleanup,
+                    on_doctor=self._on_doctor,
+                    on_ai=self._on_ai,
                 )
                 try:
                     self._bot.start()
@@ -202,12 +229,46 @@ class Notifier:
     # -----------------------------------------------------------------
     def alert_unknown_device(self, ip: str, mac: str, vendor: str) -> bool:
         if self.enabled and self._bot:
-            return self._bot.alert_unknown_device(ip, mac, vendor)
+            insight = self._ai_note(
+                "Analisis singkat: perangkat asing baru terdeteksi, langkah "
+                "verifikasi & mitigasi yang tepat?",
+                context=(
+                    f"Perangkat asing: IP {ip}, MAC {mac}, "
+                    f"vendor {vendor or '-'}."
+                ),
+                kind="alert",
+            )
+            suffix = (
+                f"\n\n<b>Insight AI:</b>\n{insight}" if insight else ""
+            )
+            return self._bot.send_message(
+                "🚨 <b>PERINGATAN: Perangkat Asing Terdeteksi!</b>\n\n"
+                f"• IP: <code>{ip}</code>\n"
+                f"• MAC: <code>{mac}</code>\n"
+                f"• Vendor: {vendor or 'Tidak diketahui'}\n\n"
+                "Perangkat ini belum pernah tercatat di jaringan Anda. "
+                "Periksa apakah ini perangkat yang Anda kenal."
+                + suffix
+            )
         return False
 
     def alert_internet_down(self, root_cause: str, detail: str) -> bool:
         if self.enabled and self._bot:
-            return self._bot.alert_internet_down(root_cause, detail)
+            insight = self._ai_note(
+                "Internet terputus — penyebab & langkah pemulihan cepat?",
+                context=f"Root cause: {root_cause}. Detail: {detail}",
+                kind="alert",
+            )
+            suffix = (
+                f"\n\n<b>Insight AI:</b>\n{insight}" if insight else ""
+            )
+            return self._bot.send_message(
+                "🌐 <b>INTERNET TERPUTUS!</b>\n\n"
+                f"• Diagnosis: <b>{root_cause}</b>\n"
+                f"• Detail: {detail}\n\n"
+                "NetGuard Monitor terus memantau pemulihan koneksi."
+                + suffix
+            )
         return False
 
     def alert_internet_restored(self) -> bool:
@@ -217,7 +278,23 @@ class Notifier:
 
     def alert_security(self, title: str, description: str, severity: str = "high") -> bool:
         if self.enabled and self._bot:
-            return self._bot.alert_security(title, description, severity)
+            insight = self._ai_note(
+                "Ada peringatan keamanan jaringan — jelaskan risikonya "
+                "dan mitigasi singkat?",
+                context=f"{title}. {description}",
+                kind="alert",
+            )
+            suffix = (
+                f"\n\n<b>Insight AI:</b>\n{insight}" if insight else ""
+            )
+            emoji = "🔴" if severity == "critical" else "🟠"
+            return self._bot.send_message(
+                f"{emoji} <b>PERINGATAN KEAMANAN [{severity.upper()}]</b>\n\n"
+                f"• {title}\n"
+                f"• {description}\n\n"
+                "Segera periksa perangkat di dashboard NetGuard Monitor."
+                + suffix
+            )
         return False
 
     def send_text(self, text: str) -> bool:
@@ -226,3 +303,45 @@ class Notifier:
             return self._bot.send_message(text)
         logger.info("[Telegram nonaktif] Pesan tidak terkirim: %s", text[:120])
         return False
+
+    # -----------------------------------------------------------------
+    # AI Analyst (multi-provider, dual-key failover, fallback instan)
+    # -----------------------------------------------------------------
+    def _ai_note(self, prompt: str, context: str = "", kind: str = "general") -> str:
+        """Ambil insight AI singkat; fallback bawaan bila provider gagal."""
+        try:
+            from . import ai_analyst
+
+            result = ai_analyst.analyze(
+                self.ai_settings or {}, prompt, context=context,
+                kind=kind, use_cache=True,
+            )
+            text = (result.get("text") or "").strip()
+            if not text:
+                return ""
+            # Batasi panjang insight agar alert tetap ringkas
+            if len(text) > 600:
+                text = text[:597].rsplit(" ", 1)[0] + "..."
+            return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        except Exception as exc:
+            logger.debug("AI insight gagal: %s", exc)
+            try:
+                from . import ai_analyst
+
+                return ai_analyst.fallback_insight(prompt, context, self.ai_settings or {})
+            except Exception:
+                return ""
+
+    def ai_insight(self, prompt: str, context: str = "", kind: str = "general") -> str:
+        """Insight AI terformat lengkap (dengan Tingkat Keyakinan)."""
+        try:
+            from . import ai_analyst
+
+            result = ai_analyst.analyze(
+                self.ai_settings or {}, prompt, context=context,
+                kind=kind, use_cache=True,
+            )
+            return ai_analyst.format_ai_response(result)
+        except Exception as exc:
+            logger.debug("ai_insight gagal: %s", exc)
+            return f"Analisis AI tidak tersedia: {exc}"

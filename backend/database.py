@@ -47,7 +47,11 @@ class Device(Base):
     status = Column(String(50), default="Perangkat Dikenal")
     alias = Column(String(255), default="")  # Nama kustom perangkat
     device_type = Column(String(20), default="")  # override manual: router|phone|pc|tv|other
+    is_known = Column(Integer, default=1)         # 1 = perangkat tepercaya (Smart Identity)
     is_blocked = Column(Integer, default=0)        # 0/1 — diblokir via BlockerManager/router
+    online_seconds = Column(Integer, default=0)    # akumulasi detik online hari ini
+    online_date = Column(String(10), default="")   # tanggal WIB 'YYYY-MM-DD' saat akumulasi
+    online_updated_at = Column(DateTime, nullable=True)  # penanda waktu akumulasi terakhir
     first_seen = Column(DateTime, default=_utcnow)
     last_seen = Column(DateTime, default=_utcnow, onupdate=_utcnow)
 
@@ -61,7 +65,13 @@ class Device(Base):
             "status": self.status or "Perangkat Dikenal",
             "alias": self.alias or "",
             "device_type": self.device_type or "",
+            "is_known": bool(self.is_known),
             "is_blocked": bool(self.is_blocked),
+            "online_seconds": self.online_seconds or 0,
+            "online_date": self.online_date or "",
+            "online_updated_at": (
+                self.online_updated_at.isoformat() if self.online_updated_at else ""
+            ),
             "first_seen": self.first_seen.isoformat() if self.first_seen else "",
             "last_seen": self.last_seen.isoformat() if self.last_seen else "",
         }
@@ -203,7 +213,11 @@ def _ensure_columns() -> None:
         "devices": {
             "alias": "ALTER TABLE devices ADD COLUMN alias VARCHAR(255) DEFAULT ''",
             "device_type": "ALTER TABLE devices ADD COLUMN device_type VARCHAR(20) DEFAULT ''",
+            "is_known": "ALTER TABLE devices ADD COLUMN is_known INTEGER DEFAULT 1",
             "is_blocked": "ALTER TABLE devices ADD COLUMN is_blocked INTEGER DEFAULT 0",
+            "online_seconds": "ALTER TABLE devices ADD COLUMN online_seconds INTEGER DEFAULT 0",
+            "online_date": "ALTER TABLE devices ADD COLUMN online_date VARCHAR(10) DEFAULT ''",
+            "online_updated_at": "ALTER TABLE devices ADD COLUMN online_updated_at DATETIME",
         },
     }
     try:

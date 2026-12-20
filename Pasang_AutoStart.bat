@@ -14,11 +14,11 @@ if not exist "%~dp0netguard_autostart.vbs" (
   exit /b 1
 )
 
-schtasks /create /f /tn "NetGuardMonitor" /sc onlogon /tr "wscript.exe \"%~dp0netguard_autostart.vbs\"" /rl limited
+schtasks /create /f /tn "NetGuardMonitor" /sc onlogon /tr "wscript.exe \"%~dp0netguard_autostart.vbs\"" /rl highest
 
 if %errorlevel%==0 (
   echo.
-  echo [OK] Auto-start berhasil dipasang!
+  echo [OK] Auto-start berhasil dipasang (RunLevel: HIGHEST / Administrator)!
   echo.
   echo NetGuard Monitor akan berjalan otomatis di background
   echo setiap kali Windows dinyalakan / user login.

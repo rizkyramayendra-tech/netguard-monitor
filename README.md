@@ -2,7 +2,7 @@
 
 **NetGuard Monitor** adalah dasbor *Network Security Command Center* all-in-one untuk memantau, mendiagnosis, dan mengamankan jaringan lokal Anda — lengkap dengan deteksi intrusi, pemetaan topologi live, bot Telegram dua arah, dan laporan audit yang siap cetak.
 
-> **v12.0** — Enterprise Glass UI, pengukuran latensi hybrid TCP/ICMP yang akurat, fingerprint OS/perangkat cerdas, mesin Blokir/Buka-Blokir 1-klik (Isolasi ARP + MikroTik), kontrol Telegram `/monitor` `/block` `/unblock` `/shutdown`, auto-cleanup database, dan auto-start Windows.
+> **v13.0** — AI Analyst multi-provider dengan dual-key failover, AI Commander & AI System Doctor, Smart Identity Continuity (`is_known`), blokir MikroTik MAC+IP + verifikasi 2 detik, UI Enterprise zero-emoji SVG icons dengan palet Alabaster/Obsidian, dan scanner latensi MikroTik (8291/8728/53).
 
 ---
 
@@ -28,8 +28,13 @@
 | 📋 **Device Connection Timeline** | Riwayat join/leave perangkat tersimpan di SQLite dengan tab *"Riwayat Keluar-Masuk"* di dashboard. |
 | 🧪 **Speedtest + Grafik Tren** | Pengukuran on-demand dengan mini bar-chart perbandingan 5 hasil terakhir (Download/Upload Mbps). |
 | 📄 **Laporan Audit PDF 1-Klik** | Tombol cetak di header menghasilkan laporan eksekutif (skor kesehatan, telemetri, speedtest, tabel perangkat, log keamanan) siap simpan sebagai PDF. |
-| 🎨 **UI Enterprise Light/Dark** | Tema terang/gelap dengan sinkronisasi `prefers-color-scheme`, mode waspada penyusup, dan popover pemilih tipe perangkat. |
-| 🤖 **Bot Telegram 14 Perintah** | `/status` `/devices` `/scan` `/speedtest` `/unknown` `/intruder` `/ping` `/history` `/report` `/monitor` `/block` `/unblock` `/shutdown` `/help` — plus **laporan ringkas harian otomatis pukul 21:00 WIB**. |
+| 🎨 **UI Enterprise Light/Dark** | Tema Alabaster/Obsidian terang/gelap dengan palet brand konsisten, ikon SVG vektor zero-emoji (1.5px stroke), logo shield-radar, dan mode waspada penyusup. |
+| 🤖 **Bot Telegram 16 Perintah** | `/status` `/devices` `/scan` `/speedtest` `/unknown` `/intruder` `/ping` `/history` `/report` `/monitor` `/block` `/unblock` `/shutdown` `/doctor` `/ai` `/help` — plus **laporan ringkas harian otomatis pukul 21:00 WIB**. |
+| 🧠 **AI Analyst Multi-Provider** | Auto-detect provider dari prefix API key — OpenRouter (`sk-or-`), Gemini (`AIza`), Groq (`gsk_`), Cerebras (`csk-`), OpenAI (`sk-`), atau endpoint OpenAI-compatible kustom — dengan **failover kunci ganda** saat rate-limit/error, memori perilaku 7 hari di SQLite, skor `Tingkat Keyakinan: XX%`, dan cache respons rate-limit. |
+| 👨‍💻 **AI Commander** | Perintah bahasa natural dari dashboard & Telegram `/ai`: `scan_network`, `trust_device`, `rename_device`, `block_device`, `unblock_device`, `audit_device`, `cleanup_cache`, `run_speedtest`, `wake_device`, `system_doctor` — perangkat `is_known=1` tidak diblokir kecuali perintah eksplisit *paksa*. |
+| 🩺 **AI System Doctor** | Audit menyeluruh subsistem (AI provider, database + auto-cleanup, scanner, blocker hybrid, Telegram) lengkap dengan saran upgrade — via tombol dashboard, `/doctor`, atau `/ai system_doctor`. |
+| 🪪 **Smart Identity Continuity** | Perangkat yang sudah dikenal (`is_known=1`) dicocokkan via hostname+MAC sehingga identitas tidak hilang saat scan — status "Dikenal" tetap stabil lintas reboot/pergantian IP. |
+| 🔒 **Blokir MikroTik MAC+IP + Verifikasi** | Rule firewall MikroTik mencocokkan pasangan MAC+IP perangkat, diikuti verifikasi ulang 2 detik pasca-blokir, dengan fallback Isolasi ARP (Scapy) dan panduan MAC router standar. |
 | 🛡️ **IDS Built-in** | Sniffer Scapy untuk ARP spoofing & SYN flood/port scanning (butuh Npcap/root). |
 
 ---

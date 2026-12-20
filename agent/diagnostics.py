@@ -136,6 +136,35 @@ def ping_target(name: str, ip: str, count: int = 4) -> PingResult:
     )
 
 
+def check_internet(timeout: float = 3.0) -> Dict:
+    """Cek integritas internet nyata (bukan sekadar ping).
+
+    - TCP connect ke 1.1.1.1:443 -> bukti jalur internet HTTPS hidup
+    - DNS resolve 'one.one.one.one' -> bukti resolver DNS berfungsi
+
+    Return {"ok": bool, "tcp_ms": float|None, "dns_ok": bool}.
+    """
+    import socket
+
+    out = {"ok": False, "tcp_ms": None, "dns_ok": False}
+    try:
+        t0 = time.perf_counter()
+        sock = socket.create_connection(("1.1.1.1", 443), timeout=timeout)
+        out["tcp_ms"] = round((time.perf_counter() - t0) * 1000, 1)
+        sock.close()
+        out["ok"] = True
+    except OSError:
+        pass
+    try:
+        socket.getaddrinfo("one.one.one.one", 443)
+        out["dns_ok"] = True
+    except OSError:
+        pass
+    # Internet dianggap hidup bila TCP HTTPS atau DNS resolve berhasil
+    out["ok"] = bool(out["ok"] or out["dns_ok"])
+    return out
+
+
 # ---------------------------------------------------------------------
 # Diagnosa otomatis dalam Bahasa Indonesia
 # ---------------------------------------------------------------------
@@ -148,12 +177,13 @@ def _status_level(result: PingResult) -> str:
     return "ok"
 
 
-def diagnose(results: Dict[str, PingResult]) -> Dict[str, str]:
+def diagnose(results: Dict[str, PingResult],
+            internet: Optional[Dict] = None) -> Dict[str, str]:
     """Tentukan akar masalah jaringan dari hasil ping.
 
     Logika:
         - Gateway gagal  -> "Router/WiFi Bermasalah"
-        - Gateway OK, DNS publik gagal -> "ISP/Internet Terputus"
+        - Gateway OK, internet publik gagal -> "WiFi Terhubung • Tanpa Akses Internet"
         - Semua OK       -> "Jaringan Normal"
     """
     gateway = next((r for r in results.values() if r.target_name == "router"), None)
@@ -176,12 +206,23 @@ def diagnose(results: Dict[str, PingResult]) -> Dict[str, str]:
     # Gateway OK -> periksa internet publik
     dns_ok = [r for r in public_dns if r.reachable]
     if not dns_ok:
+        inet_ok = bool(internet and internet.get("ok"))
+        if inet_ok:
+            # ICMP/DNS ping dibatasi ISP, tetapi internet nyata masih hidup
+            return {
+                "root_cause": "Jaringan Normal",
+                "detail": (
+                    "Router & internet aktif (HTTPS/DNS resolve OK). "
+                    "Ping ICMP ke DNS publik dibatasi provider — bukan gangguan."
+                ),
+            }
         return {
-            "root_cause": "ISP/Internet Terputus",
+            "root_cause": "WiFi Terhubung • Tanpa Akses Internet",
             "detail": (
-                "Router masih merespons, tetapi koneksi internet publik "
-                "(DNS 1.1.1.1 & 8.8.8.8) terputus. Masalah kemungkinan "
-                "ada pada ISP/Modem. Coba restart modem atau hubungi provider."
+                "Router masih merespons (WiFi terhubung), tetapi akses "
+                "internet publik terputus — DNS & HTTPS ke 1.1.1.1 gagal. "
+                "Masalah kemungkinan pada ISP/Modem. Coba restart modem "
+                "atau hubungi provider.",
             ),
         }
 
@@ -405,7 +446,20 @@ def collect_diagnostics() -> Dict:
     for name, ip in targets.items():
         results[name] = ping_target(name, ip, count=4)
 
-    diagnosis = diagnose(results)
+    # Integritas internet nyata (TCP/HTTPS + DNS resolve)
+    internet = check_internet()
+
+    diagnosis = diagnose(results, internet)
+
+    # Overall status: jika internet nyata hidup, jangan anggap critical
+    # hanya karena ping ICMP ke DNS publik diblokir provider.
+    overall = _overall_status(results)
+    if overall == "critical":
+        gateway = results.get("router")
+        dns_targets = [r for n, r in results.items() if n != "router"]
+        if (gateway and gateway.reachable and internet.get("ok")
+                and not any(r.reachable for r in dns_targets)):
+            overall = "ok"
 
     return {
         "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -423,7 +477,8 @@ def collect_diagnostics() -> Dict:
         },
         "root_cause": diagnosis["root_cause"],
         "detail": diagnosis["detail"],
-        "overall_status": _overall_status(results),
+        "overall_status": overall,
+        "internet": internet,
     }
 
 

@@ -7,14 +7,20 @@
   <meta name="description" content="NetGuard Monitor - Dasbor pemantauan keamanan & diagnostik jaringan" />
   <meta name="theme-color" content="#0f172a" />
   <link rel="manifest" href="/static/manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="/static/icons/favicon.svg" />
   <link rel="icon" type="image/png" href="/static/icons/icon-192.png" />
   <link rel="apple-touch-icon" href="/static/icons/icon-192.png" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <style>
-    body { font-family: 'Segoe UI', system-ui, sans-serif; }
+    body { font-family: 'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif; }
+    .font-mono, code, pre, table .font-mono { font-family: 'JetBrains Mono', ui-monospace, monospace; }
+    .tabular { font-variant-numeric: tabular-nums; }
     .pulse-dot { animation: pulse 1.6s ease-in-out infinite; }
     @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
     .pulse-ring { animation: ring 1.8s ease-out infinite; }
@@ -165,6 +171,92 @@
     /* Pill filter aktif lebih kontras di Light Mode */
     html.light .pill.bg-emerald-500\/20 { background: rgba(5,150,105,.14) !important; }
 
+    /* ================= V13.0 LIQUID GLASS & TACTILE ================= */
+    /* Specular top-edge highlight pada permukaan kaca */
+    main .rounded-xl.border, header, .dt-tabbar {
+      box-shadow: inset 0 1px 0 rgba(255,255,255,.06);
+    }
+    html.light main .rounded-xl.border, html.light header, html.light .dt-tabbar {
+      box-shadow: inset 0 1px 0 rgba(255,255,255,.9), 0 1px 3px rgba(15,23,42,.06);
+    }
+    /* Shimmer sweep saat hover pada tombol aksi */
+    .btn-action, .pill, .dt-tab {
+      position: relative; overflow: hidden;
+    }
+    .btn-action::after, .pill::after {
+      content: ''; position: absolute; top: 0; left: -80%;
+      width: 55%; height: 100%;
+      background: linear-gradient(105deg, transparent, rgba(255,255,255,.22), transparent);
+      transform: skewX(-18deg);
+      transition: left .55s ease;
+      pointer-events: none;
+    }
+    .btn-action:hover::after, .pill:hover::after { left: 130%; }
+    /* Spring press pada semua tombol & tab */
+    button:active, .dt-tab:active { transform: scale(.97); }
+    .dt-tab { transition: transform .15s cubic-bezier(.34,1.56,.64,1), background-color .2s ease, color .2s ease, box-shadow .2s ease; }
+
+    /* Segmented Tab Bar — Liquid Glass */
+    .dt-tabbar {
+      display: flex; gap: 4px; padding: 5px;
+      border-radius: 16px;
+      background: rgba(148,163,184,.10);
+      border: 1px solid rgba(148,163,184,.22);
+      backdrop-filter: blur(14px) saturate(140%);
+      -webkit-backdrop-filter: blur(14px) saturate(140%);
+    }
+    html.light .dt-tabbar { background: rgba(255,255,255,.65); border-color: rgba(203,213,225,.8); }
+    .dt-tab {
+      flex: 1; padding: 9px 10px; border-radius: 12px;
+      font-size: 12px; font-weight: 700; letter-spacing: .01em;
+      color: #94a3b8; white-space: nowrap;
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    }
+    .dt-tab:hover { color: #e2e8f0; }
+    html.light .dt-tab { color: #64748b; }
+    html.light .dt-tab:hover { color: #0f172a; }
+    .dt-tab.active {
+      background: rgba(52,211,153,.16);
+      color: #34d399;
+      box-shadow: 0 2px 10px -2px rgba(52,211,153,.35), inset 0 1px 0 rgba(255,255,255,.12);
+    }
+    html.light .dt-tab.active {
+      background: #059669; color: #ffffff;
+      box-shadow: 0 3px 10px -3px rgba(5,150,105,.5), inset 0 1px 0 rgba(255,255,255,.25);
+    }
+    /* Panel fade-slide transition */
+    [data-dtab] { animation: panelIn .32s cubic-bezier(.22,.9,.32,1); }
+    @keyframes panelIn {
+      from { opacity: 0; transform: translateY(8px); }
+      to   { opacity: 1; transform: none; }
+    }
+    /* Badge durasi online */
+    .dur-badge { font-variant-numeric: tabular-nums; }
+
+    /* PIN Lock overlay — Liquid Glass */
+    #pin-lock {
+      background: rgba(11,17,32,.72);
+      backdrop-filter: blur(22px) saturate(160%);
+      -webkit-backdrop-filter: blur(22px) saturate(160%);
+    }
+    html.light #pin-lock { background: rgba(241,245,249,.78); }
+    .pin-digit {
+      width: 3rem; height: 3.4rem; text-align: center;
+      font-size: 1.5rem; font-weight: 800; font-family: 'JetBrains Mono', monospace;
+      border-radius: 14px; border: 1.5px solid #334155;
+      background: rgba(30,41,59,.55); color: #f1f5f9; outline: none;
+      transition: border-color .2s ease, box-shadow .2s ease, transform .1s ease;
+    }
+    .pin-digit:focus { border-color: #34d399; box-shadow: 0 0 0 3px rgba(52,211,153,.18); }
+    html.light .pin-digit { background: #fff; border-color: #cbd5e1; color: #0f172a; }
+    .pin-key {
+      height: 3.2rem; border-radius: 12px; font-weight: 700; font-size: 1rem;
+      background: rgba(148,163,184,.14); border: 1px solid rgba(148,163,184,.25);
+      color: #e2e8f0; transition: transform .1s ease, background .15s ease;
+    }
+    .pin-key:active { transform: scale(.94); background: rgba(52,211,153,.22); }
+    html.light .pin-key { background: #fff; border-color: #e2e8f0; color: #0f172a; }
+
     /* ================= V8.0 THEME PALETTES ================= */
     /* Dark Mode: permukaan obsidian-slate yang dalam */
     html:not(.light) body { background: #0b1120 !important; }
@@ -236,6 +328,63 @@
     .pr-table { width: 100%; border-collapse: collapse; font-size: 11px; }
     .pr-table th, .pr-table td { border: 1px solid #cbd5e1; padding: 4px 6px; text-align: left; }
     .pr-table th { background: #f1f5f9; font-weight: 600; }
+
+    /* ================= ENTERPRISE ALABASTER / OBSIDIAN PALETTE ================= */
+    :root {
+      --ng-bg: #F8FAFC; --ng-surface: #FFFFFF; --ng-surface-2: #F1F5F9;
+      --ng-border: #E2E8F0; --ng-text: #0F172A; --ng-text-2: #475569;
+      --ng-accent: #2563EB; --ng-accent-2: #1D4ED8;
+      --ng-ok: #059669; --ng-warn: #D97706; --ng-danger: #DC2626;
+    }
+    html.dark {
+      --ng-bg: #090D16; --ng-surface: #0F1624; --ng-surface-2: #151E30;
+      --ng-border: #1E293B; --ng-text: #F1F5F9; --ng-text-2: #94A3B8;
+      --ng-accent: #3B82F6; --ng-accent-2: #2563EB;
+      --ng-ok: #10B981; --ng-warn: #F59E0B; --ng-danger: #EF4444;
+    }
+    body { background-color: var(--ng-bg) !important; }
+    html.dark body {
+      background-image:
+        radial-gradient(ellipse 60% 45% at 12% -5%, rgba(59,130,246,.13), transparent 60%),
+        radial-gradient(ellipse 50% 40% at 88% 8%, rgba(59,130,246,.09), transparent 55%),
+        linear-gradient(180deg, #090D16 0%, #0B1120 100%);
+    }
+    body::before {
+      content: ''; position: fixed; inset: 0; pointer-events: none; z-index: 0;
+      background-image: radial-gradient(rgba(148,163,184,.07) 1px, transparent 1px);
+      background-size: 26px 26px;
+    }
+    header, main .rounded-xl.border, .kpi-card, .dt-tabbar, .glass-card {
+      border-color: var(--ng-border) !important;
+    }
+    html.dark header, html.dark main .rounded-xl.border, html.dark .kpi-card,
+    html.dark .dt-tabbar, html.dark .glass-card {
+      background: rgba(15,22,36,.82) !important;
+      backdrop-filter: blur(16px) saturate(140%);
+      -webkit-backdrop-filter: blur(16px) saturate(140%);
+    }
+    .dt-tab.active {
+      background: linear-gradient(135deg, var(--ng-accent), var(--ng-accent-2)) !important;
+      color: #fff !important;
+      box-shadow: 0 4px 14px -4px rgba(37,99,235,.55);
+    }
+    .btn-action {
+      background: linear-gradient(135deg, var(--ng-accent), var(--ng-accent-2)) !important;
+      border-color: transparent !important;
+      color: #fff !important;
+      box-shadow: 0 4px 14px -4px rgba(37,99,235,.5);
+    }
+    .btn-action:hover { filter: brightness(1.08); }
+    html.light body { background-color: #F8FAFC; }
+    html.light header, html.light main .rounded-xl.border, html.light .kpi-card,
+    html.light .dt-tabbar { background: rgba(255,255,255,.92) !important; }
+    .ai-badge {
+      display: inline-flex; align-items: center; gap: 4px;
+      font-size: 10px; font-weight: 700; letter-spacing: .04em;
+      padding: 2px 8px; border-radius: 999px;
+      background: rgba(59,130,246,.12); color: #60A5FA;
+      border: 1px solid rgba(59,130,246,.3);
+    }
   </style>
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen">
@@ -244,13 +393,15 @@
   <header class="border-b border-slate-800 bg-slate-900/80 backdrop-blur sticky top-0 z-20">
     <div class="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between">
       <div class="flex items-center gap-3">
-        <div class="radar w-9 h-9 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center">
-          <svg class="w-5 h-5 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75 11.25 15 15 9.75m-3-7.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285Z"/>
+        <div class="radar w-9 h-9 rounded-lg bg-sky-500/10 border border-sky-500/30 flex items-center justify-center">
+          <svg class="w-5 h-5 text-sky-400" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 3l7 2.6v5.2c0 4.6-3 8.2-7 9.2-4-1-7-4.6-7-9.2V5.6L12 3Z"/>
+            <circle cx="12" cy="11.5" r="3.2"/>
+            <path stroke-linecap="round" d="M12 5.5v1.6M12 16.4v1.6M5.5 11.5h1.6M16.9 11.5h1.6"/>
           </svg>
         </div>
         <div>
-          <h1 class="text-lg font-bold leading-tight">NetGuard Monitor <span class="text-xs align-middle px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400">v12.0</span></h1>
+          <h1 class="text-lg font-bold leading-tight">NetGuard Monitor <span class="text-xs align-middle px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400">v13.0</span></h1>
           <p class="text-xs text-slate-400">Dasbor Keamanan &amp; Diagnostik Jaringan</p>
         </div>
       </div>
@@ -263,9 +414,17 @@
           class="w-8 h-8 rounded-lg bg-slate-800 border border-slate-700 hover:bg-slate-700 flex items-center justify-center transition">
           <svg class="w-4 h-4 text-orange-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 21a9.004 9.004 0 0 0 8.716-6.747M12 21a9.004 9.004 0 0 1-8.716-6.747M12 21c2.485 0 4.5-4.03 4.5-9S14.485 3 12 3m0 18c-2.485 0-4.5-4.03-4.5-9S9.515 3 12 3m0 0a8.997 8.997 0 0 1 7.843 4.582M12 3a8.997 8.997 0 0 0-7.843 4.582m15.686 0A11.953 11.953 0 0 1 12 10.5c-2.998 0-5.74-1.1-7.843-2.918m15.686 0A8.959 8.959 0 0 1 21 12c0 .778-.099 1.533-.284 2.253m-18.432 0A8.959 8.959 0 0 1 3 12c0-.778.099-1.533.284-2.253"/></svg>
         </button>
+        <button onclick="openPinModal()" title="Kunci Dashboard (PIN)"
+          class="w-8 h-8 rounded-lg bg-slate-800 border border-slate-700 hover:bg-slate-700 flex items-center justify-center transition">
+          <svg class="w-4 h-4 text-violet-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 1 0-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z"/></svg>
+        </button>
         <button onclick="openTelegramModal()" title="Pengaturan Telegram"
           class="w-8 h-8 rounded-lg bg-slate-800 border border-slate-700 hover:bg-slate-700 flex items-center justify-center transition">
           <svg class="w-4 h-4 text-sky-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 21a9.004 9.004 0 0 0 8.716-6.747M12 21a9.004 9.004 0 0 1-8.716-6.747M12 21c2.485 0 4.5-4.03 4.5-9S14.485 3 12 3m0 18c-2.485 0-4.5-4.03-4.5-9S9.515 3 12 3m0 0a8.997 8.997 0 0 1 7.843 4.582M12 3a8.997 8.997 0 0 0-7.843 4.582m15.686 0A11.953 11.953 0 0 1 12 10.5c-2.998 0-5.74-1.1-7.843-2.918m15.686 0A8.959 8.959 0 0 1 21 12c0 .778-.099 1.533-.284 2.253m-18.432 0A8.959 8.959 0 0 1 3 12c0-.778.099-1.533.284-2.253"/></svg>
+        </button>
+        <button onclick="openAiModal()" title="AI Commander & Pengaturan AI"
+          class="w-8 h-8 rounded-lg bg-sky-500/15 border border-sky-500/30 hover:bg-sky-500/25 flex items-center justify-center transition">
+          <svg class="w-4 h-4 text-sky-400" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9.813 15.904 9 18.75l-.813-2.846a4.5 4.5 0 0 0-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 0 0 3.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 0 0 3.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 0 0-3.09 3.09ZM18.259 8.715 18 9.75l-.259-1.035a3.375 3.375 0 0 0-2.455-2.456L14.25 6l1.036-.259a3.375 3.375 0 0 0 2.455-2.456L18 2.25l.259 1.035a3.375 3.375 0 0 0 2.455 2.456L21.75 6l-1.036.259a3.375 3.375 0 0 0-2.455 2.456ZM16.894 20.567 16.5 21.75l-.394-1.183a2.25 2.25 0 0 0-1.423-1.423L13.5 18.75l1.183-.394a2.25 2.25 0 0 0 1.423-1.423l.394-1.183.394 1.183a2.25 2.25 0 0 0 1.423 1.423l1.183.394-1.183.394a2.25 2.25 0 0 0-1.423 1.423Z"/></svg>
         </button>
         <button onclick="openAboutModal()" title="Tentang NetGuard Monitor"
           class="w-8 h-8 rounded-lg bg-slate-800 border border-slate-700 hover:bg-slate-700 flex items-center justify-center transition text-xs font-bold text-slate-300">i</button>
@@ -274,7 +433,7 @@
           <svg id="icon-sun" class="w-4 h-4 text-amber-400 hidden" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 3v2.25m6.364.386-1.591 1.591M21 12h-2.25m-.386 6.364-1.591-1.591M12 18.75V21m-4.773-4.227-1.591 1.591M5.25 12H3m4.227-4.773L5.636 5.636M15.75 12a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0Z"/></svg>
           <svg id="icon-moon" class="w-4 h-4 text-sky-300" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21.752 15.002A9.718 9.718 0 0 1 18 15.75c-5.385 0-9.75-4.365-9.75-9.75 0-1.33.266-2.597.748-3.752A9.753 9.753 0 0 0 3 11.25C3 16.635 7.365 21 12.75 21a9.753 9.753 0 0 0 9.002-5.998Z"/></svg>
         </button>
-        <span id="monitor-badge" class="text-xs px-2 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">📡 Pemantauan Aktif</span>
+        <span id="monitor-badge" class="text-xs px-2 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">Pemantauan Aktif</span>
         <span id="ws-status" class="text-xs px-2 py-1 rounded-full bg-slate-800 text-slate-400">Menghubungkan...</span>
         <span id="clock" class="text-xs text-slate-400 font-mono hidden sm:inline"></span>
       </div>
@@ -287,7 +446,7 @@
     <div id="intruder-banner" class="hidden fixed top-0 left-0 right-0 z-50 bg-red-600 text-white px-4 py-3 shadow-lg">
       <div class="max-w-7xl mx-auto flex items-center justify-between gap-3">
         <div>
-          <p class="font-bold text-sm">🚨 PERINGATAN PENYUSUP!</p>
+          <p class="font-bold text-sm">PERINGATAN PENYUSUP!</p>
           <p id="intruder-banner-text" class="text-xs opacity-90"></p>
         </div>
         <button onclick="document.getElementById('intruder-banner').classList.add('hidden')" class="text-white/80 hover:text-white text-lg leading-none">✕</button>
@@ -328,8 +487,16 @@
       </div>
     </section>
 
-    <!-- ===================== KARTU STATUS ===================== -->
-    <section class="grid grid-cols-1 md:grid-cols-3 gap-4">
+    <!-- ===================== SEGMENTED TAB BAR (v13) ===================== -->
+    <nav class="dt-tabbar" role="tablist" aria-label="Navigasi dasbor">
+      <button class="dt-tab active" data-tabbtn="1" onclick="switchTab(1)"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6A2.25 2.25 0 0 1 6 3.75h2.25A2.25 2.25 0 0 1 10.5 6v2.25a2.25 2.25 0 0 1-2.25 2.25H6a2.25 2.25 0 0 1-2.25-2.25V6ZM3.75 15.75A2.25 2.25 0 0 1 6 13.5h2.25a2.25 2.25 0 0 1 2.25 2.25V18a2.25 2.25 0 0 1-2.25 2.25H6A2.25 2.25 0 0 1 3.75 18v-2.25ZM13.5 6a2.25 2.25 0 0 1 2.25-2.25H18A2.25 2.25 0 0 1 20.25 6v2.25A2.25 2.25 0 0 1 18 10.5h-2.25a2.25 2.25 0 0 1-2.25-2.25V6ZM13.5 15.75a2.25 2.25 0 0 1 2.25-2.25H18a2.25 2.25 0 0 1 2.25 2.25V18A2.25 2.25 0 0 1 18 20.25h-2.25A2.25 2.25 0 0 1 13.5 18v-2.25Z"/></svg>Ringkasan &amp; Perangkat</button>
+      <button class="dt-tab" data-tabbtn="2" onclick="switchTab(2)"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 13.125C3 12.504 3.504 12 4.125 12h2.25c.621 0 1.125.504 1.125 1.125v6.75C7.5 20.496 6.996 21 6.375 21h-2.25A1.125 1.125 0 0 1 3 19.875v-6.75ZM9.75 8.625c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125v11.25c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 0 1-1.125-1.125V8.625ZM16.5 4.125c0-.621.504-1.125 1.125-1.125h2.25C20.496 3 21 3.504 21 4.125v15.75c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 0 1-1.125-1.125V4.125Z"/></svg>Grafik &amp; Speedtest</button>
+      <button class="dt-tab" data-tabbtn="3" onclick="switchTab(3)"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 6.75V15m6-6v8.25m.503 3.498 4.875-2.437c.381-.19.622-.58.622-1.006V4.82c0-.836-.88-1.38-1.628-1.006l-3.869 1.934c-.317.159-.69.159-1.006 0L9.503 3.252a1.125 1.125 0 0 0-1.006 0L3.622 5.689C3.24 5.88 3 6.27 3 6.695V19.18c0 .836.88 1.38 1.628 1.006l3.869-1.934c.317-.159.69-.159 1.006 0l4.994 2.497c.317.158.69.158 1.006 0Z"/></svg>Peta Topologi</button>
+      <button class="dt-tab" data-tabbtn="4" onclick="switchTab(4)"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8.25 6.75h12M8.25 12h12m-12 5.25h12M3.75 6.75h.007v.008H3.75V6.75Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0ZM3.75 12h.007v.008H3.75V12Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm-.375 5.25h.007v.008H3.75v-.008Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Z"/></svg>Log &amp; Riwayat</button>
+    </nav>
+
+    <!-- ===================== TAB 1: STATUS + PERANGKAT ===================== -->
+    <section data-dtab="1" class="grid grid-cols-1 md:grid-cols-3 gap-4">
 
       <div class="rounded-xl border border-slate-800 bg-slate-900 p-5">
         <div class="flex items-center justify-between mb-3">
@@ -382,8 +549,17 @@
       </div>
     </section>
 
-    <!-- ===================== GRAFIK + TOMBOL AKSI ===================== -->
-    <section class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+    <!-- Quick-action bar ringkas (Tab 1) -->
+    <section data-dtab="1" class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+      <button onclick="triggerScan()" class="btn-action py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition shadow-sm inline-flex items-center justify-center gap-1.5"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182"/></svg>Scan Ulang</button>
+      <button onclick="triggerSpeedtest()" class="btn-action py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold transition shadow-sm inline-flex items-center justify-center gap-1.5"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6v12m-3-2.818.879.659c1.171.879 3.07.879 4.242 0 1.172-.879 1.172-2.303 0-3.182C13.536 12.219 12.768 12 12 12c-.725 0-1.45-.22-2.003-.659-1.106-.879-1.106-2.303 0-3.182s2.9-.879 4.006 0l.415.33M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z"/></svg>Speedtest</button>
+      <a href="/api/backup" download class="btn-action py-2.5 rounded-xl bg-slate-700/70 hover:bg-slate-700 border border-slate-600/60 text-slate-200 text-xs font-bold transition shadow-sm text-center flex items-center justify-center gap-1.5"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M20.25 6.375c0 2.278-3.694 4.125-8.25 4.125S3.75 8.653 3.75 6.375m16.5 0c0-2.278-3.694-4.125-8.25-4.125S3.75 4.097 3.75 6.375m16.5 0v11.25c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125V6.375m16.5 0v3.75m-16.5-3.75v3.75m16.5 0v3.75C20.25 16.153 16.556 18 12 18s-8.25-1.847-8.25-4.125v-3.75m16.5 0c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125"/></svg>Backup JSON</a>
+      <button onclick="document.getElementById('restore-file').click()" class="btn-action py-2.5 rounded-xl bg-slate-700/70 hover:bg-slate-700 border border-slate-600/60 text-slate-200 text-xs font-bold transition shadow-sm inline-flex items-center justify-center gap-1.5"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 12c0-1.232-.046-2.453-.138-3.662a4.006 4.006 0 0 0-3.7-3.7 48.678 48.678 0 0 0-7.324 0 4.006 4.006 0 0 0-3.7 3.7c-.017.22-.032.441-.046.662M19.5 12l3-3m-3 3-3-3m-12 3c0 1.232.046 2.453.138 3.662a4.006 4.006 0 0 0 3.7 3.7 48.656 48.656 0 0 0 7.324 0 4.006 4.006 0 0 0 3.7-3.7c.017-.22.032-.441.046-.662M4.5 12l3 3m-3-3-3 3"/></svg>Restore</button>
+      <input id="restore-file" type="file" accept=".json,application/json" class="hidden" onchange="restoreBackup(this)" />
+    </section>
+
+    <!-- ===================== TAB 2: GRAFIK + SPEEDTEST ===================== -->
+    <section data-dtab="2" class="grid grid-cols-1 lg:grid-cols-3 gap-4">
 
       <div class="lg:col-span-2 rounded-xl border border-slate-800 bg-slate-900 p-5">
         <div class="flex items-center justify-between mb-4">
@@ -412,7 +588,7 @@
 
         <button id="btn-scan" onclick="triggerScan()"
           class="btn-action w-full py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed text-sm font-semibold transition">
-          🔄 Scan Ulang Jaringan
+          Scan Ulang Jaringan
         </button>
         <div id="scan-progress" class="hidden">
           <div class="scan-track"><div class="scan-bar"></div></div>
@@ -420,7 +596,7 @@
         </div>
         <button id="btn-speedtest" onclick="triggerSpeedtest()"
           class="btn-action w-full py-2.5 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-50 disabled:cursor-not-allowed text-sm font-semibold transition">
-          ⚡ Jalankan Speedtest
+          Jalankan Speedtest
         </button>
 
         <div class="border-t border-slate-800 pt-4">
@@ -450,22 +626,22 @@
           <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wide">Mode Hemat Daya</label>
           <button id="btn-monitor" onclick="toggleMonitoring()"
             class="w-full py-2 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 hover:bg-amber-500/25 text-sm font-semibold transition">
-            ⏸ Jeda Pemindaian
+            Jeda Pemindaian
           </button>
           <p class="text-[11px] text-slate-500">Pause scan &amp; diagnostik — bot Telegram tetap aktif.</p>
           <button onclick="runCleanup(this)"
             class="w-full py-2 rounded-lg bg-slate-700/60 border border-slate-600/50 text-slate-200 hover:bg-slate-700 text-sm font-semibold transition">
-            🧹 Bersihkan Cache
+            Bersihkan Cache
           </button>
           <p id="cleanup-result" class="text-[11px] text-emerald-400 hidden"></p>
         </div>
       </div>
     </section>
 
-    <!-- ===================== PETA TOPOLOGI JARINGAN ===================== -->
-    <section class="rounded-xl border border-slate-800 bg-slate-900 p-5">
+    <!-- ===================== TAB 3: PETA TOPOLOGI ===================== -->
+    <section data-dtab="3" class="rounded-xl border border-slate-800 bg-slate-900 p-5">
       <div class="flex items-center justify-between mb-3">
-        <h2 class="text-sm font-semibold text-slate-300 uppercase tracking-wide">🗺️ Peta Topologi Jaringan</h2>
+        <h2 class="text-sm font-semibold text-slate-300 uppercase tracking-wide">Peta Topologi Jaringan</h2>
         <span class="text-[11px] text-slate-500">Diagram live • garis animasi menunjukkan aliran data</span>
       </div>
       <div id="topology-map" class="overflow-x-auto">
@@ -473,11 +649,11 @@
       </div>
     </section>
 
-    <!-- ===================== PERANGKAT + LOG KEAMANAN ===================== -->
+    <!-- ===================== TAB 1 (lanjutan): PERANGKAT ===================== -->
     <section class="grid grid-cols-1 gap-4">
 
       <!-- Daftar Perangkat (full width) -->
-      <div class="rounded-xl border border-slate-800 bg-slate-900 p-5">
+      <div data-dtab="1" class="rounded-xl border border-slate-800 bg-slate-900 p-5">
         <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
           <h2 class="text-sm font-semibold text-slate-300 uppercase tracking-wide">
             Perangkat Terhubung <span id="device-count" class="text-emerald-400">(0)</span>
@@ -494,20 +670,20 @@
             </label>
             <a href="/api/devices/export" download
               class="text-xs px-3 py-1.5 rounded-lg bg-slate-700/60 border border-slate-600/50 text-slate-300 hover:bg-slate-700 transition whitespace-nowrap">
-              ⬇ Ekspor CSV
+              Ekspor CSV
             </a>
           </div>
         </div>
 
         <!-- Pencarian & Filter -->
         <div class="flex flex-col sm:flex-row gap-2 mb-4">
-          <input id="device-search" type="text" placeholder="🔍 Cari nama, IP, atau MAC..."
+          <input id="device-search" type="text" placeholder="Cari nama, IP, atau MAC..."
             class="flex-1 px-3 py-2 rounded-lg bg-slate-800/70 border border-slate-700 text-sm placeholder-slate-500 focus:outline-none focus:border-emerald-500"
             oninput="applyDeviceFilter()" />
           <div class="flex gap-1.5">
-            <button onclick="setFilter('online')" id="pill-online" class="pill px-3 py-2 rounded-lg text-xs font-semibold bg-emerald-500/20 border border-emerald-500/40 text-emerald-300">Online</button>
             <button onclick="setFilter('all')" id="pill-all" class="pill px-3 py-2 rounded-lg text-xs font-semibold bg-slate-800 border border-slate-700 text-slate-400">Semua</button>
-            <button onclick="setFilter('offline')" id="pill-offline" class="pill px-3 py-2 rounded-lg text-xs font-semibold bg-slate-800 border border-slate-700 text-slate-400">Offline</button>
+            <button onclick="setFilter('online')" id="pill-online" class="pill px-3 py-2 rounded-lg text-xs font-semibold bg-emerald-500/20 border border-emerald-500/40 text-emerald-300">Online</button>
+            <button onclick="setFilter('dikenal')" id="pill-dikenal" class="pill px-3 py-2 rounded-lg text-xs font-semibold bg-slate-800 border border-slate-700 text-slate-400">Dikenal</button>
             <button onclick="setFilter('asing')" id="pill-asing" class="pill px-3 py-2 rounded-lg text-xs font-semibold bg-slate-800 border border-slate-700 text-slate-400">Asing</button>
           </div>
         </div>
@@ -539,7 +715,7 @@
       </div>
 
       <!-- Log Keamanan + Riwayat -->
-      <div class="rounded-xl border border-slate-800 bg-slate-900 p-5">
+      <div data-dtab="4" class="rounded-xl border border-slate-800 bg-slate-900 p-5">
         <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
           <!-- Tab switcher -->
           <div class="flex rounded-lg border border-slate-700/70 bg-slate-800/50 p-0.5">
@@ -551,11 +727,11 @@
           <div id="log-actions-alerts" class="flex gap-2">
             <button onclick="clearTestAlerts()"
               class="text-xs px-3 py-1.5 rounded-lg bg-slate-700/50 border border-slate-600/50 text-slate-300 hover:bg-slate-700 transition">
-              🧹 Bersihkan Log
+              Bersihkan Log
             </button>
             <button onclick="testAlert()"
               class="text-xs px-3 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 hover:bg-amber-500/25 transition">
-              🧪 Simulasi Peringatan
+              Simulasi Peringatan
             </button>
           </div>
         </div>
@@ -573,10 +749,72 @@
     </section>
 
     <footer class="text-center text-xs text-slate-600 pb-6 space-y-1">
-      <p>NetGuard Monitor v12.0 • <span class="text-slate-500">Dikembangkan oleh <span class="font-semibold text-slate-400">Rizky Rama Yendra</span></span></p>
+      <p>NetGuard Monitor v13.0 • <span class="text-slate-500">Dikembangkan oleh <span class="font-semibold text-slate-400">Rizky Rama Yendra</span></span></p>
       <p class="text-slate-700">Agent + Backend + Frontend terpadu • Data tersimpan lokal di SQLite</p>
     </footer>
   </main>
+
+  <!-- ===================== MODAL: AI COMMANDER ===================== -->
+  <div id="ai-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+    <div class="w-full max-w-lg rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl p-6 fade-in max-h-[90vh] overflow-y-auto">
+      <div class="flex items-start justify-between mb-4">
+        <div class="flex items-center gap-3">
+          <div class="w-10 h-10 rounded-xl bg-sky-500/15 border border-sky-500/30 flex items-center justify-center">
+            <svg class="w-5 h-5 text-sky-400" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9.813 15.904 9 18.75l-.813-2.846a4.5 4.5 0 0 0-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 0 0 3.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 0 0 3.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 0 0-3.09 3.09ZM18.259 8.715 18 9.75l-.259-1.035a3.375 3.375 0 0 0-2.455-2.456L14.25 6l1.036-.259a3.375 3.375 0 0 0 2.455-2.456L18 2.25l.259 1.035a3.375 3.375 0 0 0 2.455 2.456L21.75 6l-1.036.259a3.375 3.375 0 0 0-2.455 2.456ZM16.894 20.567 16.5 21.75l-.394-1.183a2.25 2.25 0 0 0-1.423-1.423L13.5 18.75l1.183-.394a2.25 2.25 0 0 0 1.423-1.423l.394-1.183.394 1.183a2.25 2.25 0 0 0 1.423 1.423l1.183.394-1.183.394a2.25 2.25 0 0 0-1.423 1.423Z"/></svg>
+          </div>
+          <div>
+            <h3 class="text-base font-bold text-slate-100">AI Commander</h3>
+            <p class="text-[11px] text-slate-400">Asisten AI multi-provider dengan failover kunci ganda</p>
+          </div>
+        </div>
+        <button onclick="closeAiModal()" class="text-slate-400 hover:text-slate-200 text-xl leading-none">✕</button>
+      </div>
+
+      <div id="ai-status" class="mb-3 text-xs rounded-lg border border-slate-700/60 bg-slate-800/40 px-3 py-2 text-slate-400">Memuat status AI...</div>
+
+      <div class="flex flex-wrap gap-1.5 mb-3">
+        <button onclick="aiQuick('doctor')" class="text-[11px] px-2 py-1 rounded bg-sky-500/15 border border-sky-500/30 text-sky-300 hover:bg-sky-500/25 transition">System Doctor</button>
+        <button onclick="aiQuick('scan')" class="text-[11px] px-2 py-1 rounded bg-violet-500/15 border border-violet-500/30 text-violet-300 hover:bg-violet-500/25 transition">Scan Jaringan</button>
+        <button onclick="aiQuick('speedtest')" class="text-[11px] px-2 py-1 rounded bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 hover:bg-indigo-500/25 transition">Speedtest</button>
+        <button onclick="aiQuick('cleanup')" class="text-[11px] px-2 py-1 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/25 transition">Cleanup Cache</button>
+      </div>
+
+      <textarea id="ai-input" rows="3" placeholder="Ketik instruksi, mis. 'cek perangkat asing' atau 'tunjukkan perangkat dengan latensi tinggi'..."
+        class="w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:border-sky-500/60 resize-none"></textarea>
+      <div class="flex gap-2 mt-2">
+        <button onclick="aiAsk()" id="btn-ai-ask"
+          class="btn-action flex-1 py-2.5 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-sm font-semibold text-white transition inline-flex items-center justify-center gap-1.5">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 12 3.269 3.126A59.768 59.768 0 0 1 21.485 12 59.77 59.77 0 0 1 3.27 20.876L5.999 12Zm0 0h7.5"/></svg>
+          Kirim ke AI
+        </button>
+        <button onclick="aiTest()" class="px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 hover:bg-slate-700 text-xs font-semibold text-slate-300 transition">Tes Provider</button>
+      </div>
+
+      <div id="ai-output" class="hidden mt-3 rounded-lg border border-slate-700/60 bg-slate-800/40 p-3 text-sm text-slate-200 whitespace-pre-wrap max-h-56 overflow-y-auto"></div>
+
+      <div class="mt-4 pt-3 border-t border-slate-800">
+        <p class="text-[11px] font-bold uppercase tracking-wide text-slate-400 mb-2">Pengaturan Provider AI</p>
+        <label class="block text-[11px] text-slate-400 mb-1">Primary API Key (opsional — deteksi otomatis: sk-or-, AIza, gsk_, csk-, sk-)</label>
+        <input id="ai-key-primary" type="password" placeholder="Kosongkan jika tidak dipakai" class="w-full px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-xs text-slate-200 focus:outline-none focus:border-sky-500/60 mb-2" />
+        <label class="block text-[11px] text-slate-400 mb-1">Backup API Key (failover otomatis saat rate-limit/error)</label>
+        <input id="ai-key-backup" type="password" placeholder="Kosongkan jika tidak dipakai" class="w-full px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-xs text-slate-200 focus:outline-none focus:border-sky-500/60 mb-2" />
+        <div class="grid grid-cols-2 gap-2 mb-2">
+          <div>
+            <label class="block text-[11px] text-slate-400 mb-1">Base URL (opsional)</label>
+            <input id="ai-base-url" type="text" placeholder="https://openrouter.ai/api/v1" class="w-full px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-xs text-slate-200 focus:outline-none focus:border-sky-500/60" />
+          </div>
+          <div>
+            <label class="block text-[11px] text-slate-400 mb-1">Model (opsional)</label>
+            <input id="ai-model" type="text" placeholder="openrouter/free" class="w-full px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-xs text-slate-200 focus:outline-none focus:border-sky-500/60" />
+          </div>
+        </div>
+        <label class="flex items-center gap-2 text-xs text-slate-300 mb-3 cursor-pointer">
+          <input id="ai-enabled" type="checkbox" class="rounded border-slate-600 bg-slate-800" /> Aktifkan AI Commander &amp; insight notifikasi
+        </label>
+        <button onclick="saveAiSettings()" class="w-full py-2 rounded-lg bg-emerald-600/90 hover:bg-emerald-500 text-sm font-bold text-white transition">Simpan Pengaturan AI</button>
+      </div>
+    </div>
+  </div>
 
   <!-- ===================== LAPORAN CETAK / PDF ===================== -->
   <div id="print-report"></div>
@@ -585,7 +823,7 @@
   <div id="telegram-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
     <div class="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl p-6 fade-in">
       <div class="flex items-center justify-between mb-4">
-        <h3 class="text-lg font-bold text-slate-100">⚙️ Pengaturan Telegram</h3>
+        <h3 class="text-lg font-bold text-slate-100">Pengaturan Telegram</h3>
         <button onclick="closeTelegramModal()" class="text-slate-400 hover:text-slate-200 text-xl leading-none">✕</button>
       </div>
 
@@ -616,11 +854,11 @@
         <div class="flex gap-2 pt-2">
           <button onclick="testTelegram()" id="btn-tg-test"
             class="flex-1 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-sm font-semibold transition">
-            📨 Tes Kirim ke Telegram
+            Tes Kirim ke Telegram
           </button>
           <button onclick="saveTelegram()" id="btn-tg-save"
             class="flex-1 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-sm font-semibold transition">
-            💾 Simpan
+            Simpan
           </button>
         </div>
       </div>
@@ -634,7 +872,7 @@
   <div id="router-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
     <div class="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl p-6 fade-in max-h-[90vh] overflow-y-auto">
       <div class="flex items-center justify-between mb-4">
-        <h3 class="text-lg font-bold text-slate-100">🛣️ Pengaturan Router</h3>
+        <h3 class="text-lg font-bold text-slate-100">Pengaturan Router</h3>
         <button onclick="closeRouterModal()" class="text-slate-400 hover:text-slate-200 text-xl leading-none">✕</button>
       </div>
 
@@ -664,7 +902,7 @@
           </div>
           <button onclick="openRouterPage()"
             class="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-sm font-semibold transition text-white">
-            🌐 Buka Halaman Login Router
+            Buka Halaman Login Router
           </button>
           <p class="text-[11px] text-slate-500 leading-relaxed">
             Pada mode ini, tombol <b>Blokir</b> akan menyalin alamat MAC perangkat ke clipboard —
@@ -701,7 +939,7 @@
           <div id="mt-test-result" class="hidden text-xs rounded-lg px-3 py-2"></div>
           <button onclick="testMikrotik()" id="btn-mt-test"
             class="w-full py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-sm font-semibold transition text-white">
-            🧪 Tes Koneksi MikroTik
+            Tes Koneksi MikroTik
           </button>
           <p class="text-[11px] text-slate-500 leading-relaxed">
             Aktifkan <b>IP → Services → api</b> di Winbox/Terminal MikroTik.
@@ -713,7 +951,7 @@
 
         <button onclick="saveRouter()" id="btn-router-save"
           class="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-sm font-semibold transition text-white">
-          💾 Simpan Pengaturan Router
+          Simpan Pengaturan Router
         </button>
       </div>
     </div>
@@ -723,7 +961,7 @@
   <div id="block-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
     <div class="w-full max-w-sm rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl p-6 fade-in">
       <div class="flex items-center justify-between mb-4">
-        <h3 class="text-lg font-bold text-slate-100">⛔ Blokir Perangkat</h3>
+        <h3 class="text-lg font-bold text-slate-100">Blokir Perangkat</h3>
         <button onclick="closeBlockModal()" class="text-slate-400 hover:text-slate-200 text-xl leading-none">✕</button>
       </div>
       <div id="block-body" class="text-sm text-slate-300 space-y-3"></div>
@@ -734,7 +972,7 @@
   <div id="audit-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
     <div class="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl p-6 fade-in">
       <div class="flex items-center justify-between mb-4">
-        <h3 class="text-lg font-bold text-slate-100">🔍 Audit Keamanan Port</h3>
+        <h3 class="text-lg font-bold text-slate-100">Audit Keamanan Port</h3>
         <button onclick="closeAuditModal()" class="text-slate-400 hover:text-slate-200 text-xl leading-none">✕</button>
       </div>
       <div id="audit-body" class="text-sm text-slate-300 space-y-3">
@@ -750,7 +988,7 @@
         <svg class="w-8 h-8 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75 11.25 15 15 9.75m-3-7.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285Z"/></svg>
       </div>
       <h3 class="text-lg font-bold text-slate-100">NetGuard Monitor</h3>
-      <p class="text-xs text-emerald-400 font-semibold mt-0.5">v12.0 — Enterprise Command Center</p>
+      <p class="text-xs text-emerald-400 font-semibold mt-0.5">v13.0 — Liquid Glass Command Center</p>
       <p class="text-sm text-slate-400 mt-3 leading-relaxed">
         Aplikasi pemantauan keamanan &amp; diagnostik jaringan all-in-one:
         deteksi perangkat, ping router/ISP, IDS ARP spoofing &amp; SYN flood,
@@ -758,6 +996,59 @@
       </p>
       <p class="text-xs text-slate-500 mt-4">Dikembangkan oleh <span class="text-slate-300 font-semibold">Rizky Rama Yendra</span></p>
       <button onclick="closeAboutModal()" class="mt-4 w-full py-2 rounded-lg bg-slate-800 border border-slate-700 hover:bg-slate-700 text-sm font-semibold transition">Tutup</button>
+    </div>
+  </div>
+
+  <!-- ===================== PIN LOCK OVERLAY (v13) ===================== -->
+  <div id="pin-lock" class="hidden fixed inset-0 z-[70] flex items-center justify-center p-4">
+    <div class="w-full max-w-xs rounded-3xl border border-slate-700/70 bg-slate-900/70 shadow-2xl p-6 text-center fade-in">
+      <div class="w-14 h-14 mx-auto mb-3 rounded-2xl bg-violet-500/15 border border-violet-500/30 flex items-center justify-center">
+        <svg class="w-7 h-7 text-violet-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 1 0-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z"/></svg>
+      </div>
+      <h3 class="text-base font-bold text-slate-100">Dashboard Terkunci</h3>
+      <p class="text-xs text-slate-400 mt-1 mb-4">Masukkan PIN 4-6 digit untuk membuka NetGuard Monitor</p>
+      <div class="flex justify-center gap-2 mb-3" id="pin-dots">
+        <span class="pin-digit" data-pin="0"></span>
+        <span class="pin-digit" data-pin="1"></span>
+        <span class="pin-digit" data-pin="2"></span>
+        <span class="pin-digit" data-pin="3"></span>
+        <span class="pin-digit" data-pin="4"></span>
+        <span class="pin-digit" data-pin="5"></span>
+      </div>
+      <div id="pin-pad" class="grid grid-cols-3 gap-2 mb-3"></div>
+      <p id="pin-error" class="text-xs text-red-400 h-4 mb-1"></p>
+      <button onclick="verifyPin()" class="w-full py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-sm font-bold text-white transition">Buka Dashboard</button>
+    </div>
+  </div>
+
+  <!-- ===================== MODAL: PENGATURAN PIN ===================== -->
+  <div id="pin-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+    <div class="w-full max-w-sm rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl p-6 fade-in">
+      <div class="flex items-center justify-between mb-4">
+        <h3 class="text-lg font-bold text-slate-100">Kunci Dashboard (PIN)</h3>
+        <button onclick="closePinModal()" class="text-slate-400 hover:text-slate-200 text-xl leading-none">✕</button>
+      </div>
+      <div class="space-y-3 text-sm">
+        <p class="text-xs text-slate-400 leading-relaxed">
+          Lindungi dasbor dengan PIN 4-6 digit. Saat aktif, layar kunci muncul setiap dashboard dibuka.
+          PIN disimpan sebagai hash lokal di <code class="text-slate-300">netguard_settings.json</code> (gitignored).
+        </p>
+        <div>
+          <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wide mb-1.5">PIN Baru (kosongkan untuk nonaktifkan)</label>
+          <input id="pin-new" type="password" inputmode="numeric" maxlength="6" placeholder="4-6 digit angka"
+            class="w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-slate-100 text-sm font-mono tracking-widest focus:outline-none focus:border-violet-500" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wide mb-1.5">Ulangi PIN</label>
+          <input id="pin-confirm" type="password" inputmode="numeric" maxlength="6" placeholder="Ulangi PIN"
+            class="w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-slate-100 text-sm font-mono tracking-widest focus:outline-none focus:border-violet-500" />
+        </div>
+        <p id="pin-save-result" class="hidden text-xs rounded-lg px-3 py-2"></p>
+        <button onclick="savePin()" id="btn-pin-save"
+          class="w-full py-2 rounded-lg bg-violet-600 hover:bg-violet-500 text-sm font-bold transition text-white">
+          Simpan PIN
+        </button>
+      </div>
     </div>
   </div>
 
@@ -884,12 +1175,12 @@
     monitoringEnabled = !mon || mon.enabled !== false;
     if (monitoringEnabled) {
       badge.className = 'text-xs px-2 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold';
-      badge.innerHTML = '📡 Pemantauan Aktif';
-      if (btn) { btn.innerHTML = '⏸ Jeda Pemindaian'; btn.className = 'w-full py-2 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 hover:bg-amber-500/25 text-sm font-semibold transition'; }
+      badge.innerHTML = 'Pemantauan Aktif';
+      if (btn) { btn.innerHTML = 'Jeda Pemindaian'; btn.className = 'w-full py-2 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 hover:bg-amber-500/25 text-sm font-semibold transition'; }
     } else {
       badge.className = 'text-xs px-2 py-1 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 font-semibold';
-      badge.innerHTML = '⏸ Dijeda (Hemat Daya)';
-      if (btn) { btn.innerHTML = '▶ Lanjutkan Pemindaian'; btn.className = 'w-full py-2 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/25 text-sm font-semibold transition'; }
+      badge.innerHTML = 'Dijeda (Hemat Daya)';
+      if (btn) { btn.innerHTML = 'Lanjutkan Pemindaian'; btn.className = 'w-full py-2 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/25 text-sm font-semibold transition'; }
     }
   }
 
@@ -906,21 +1197,21 @@
 
   async function runCleanup(btn) {
     const out = document.getElementById('cleanup-result');
-    if (btn) { btn.disabled = true; btn.textContent = '🧹 Membersihkan...'; }
+    if (btn) { btn.disabled = true; btn.textContent = 'Membersihkan...'; }
     try {
       const res = await fetch('/api/system/cleanup', { method: 'POST' });
       const d = await res.json();
       const total = (d.ping_pruned || 0) + (d.events_pruned || 0) + (d.alerts_pruned || 0);
-      out.textContent = `✅ Cache dibersihkan: ${total} baris lama dihapus${d.vacuumed ? ', database dioptimalkan' : ''} (${d.db_size_mb ?? '--'} MB).`;
+      out.textContent = `Cache dibersihkan: ${total} baris lama dihapus${d.vacuumed ? ', database dioptimalkan' : ''} (${d.db_size_mb ?? '--'} MB).`;
       out.classList.remove('hidden');
       out.classList.remove('text-red-400');
       out.classList.add('text-emerald-400');
     } catch (e) {
-      out.textContent = '❌ Gagal membersihkan cache.';
+      out.textContent = 'Gagal membersihkan cache.';
       out.classList.remove('hidden');
       out.classList.add('text-red-400');
     } finally {
-      if (btn) { btn.disabled = false; btn.textContent = '🧹 Bersihkan Cache'; }
+      if (btn) { btn.disabled = false; btn.textContent = 'Bersihkan Cache'; }
       setTimeout(() => out.classList.add('hidden'), 8000);
     }
   }
@@ -928,7 +1219,7 @@
   async function unblockDevice(id, btn) {
     const dev = devicesCache.find(d => d.id === id);
     if (dev && !confirm(`Buka blokir untuk ${dev.ip || ''}? Perangkat akan kembali mendapat akses internet.`)) return;
-    if (btn) { btn.disabled = true; btn.textContent = '🔓 Membuka...'; }
+    if (btn) { btn.disabled = true; btn.textContent = 'Membuka...'; }
     try {
       const res = await fetch(`/api/devices/${id}/unblock`, { method: 'POST' });
       const data = await res.json();
@@ -941,7 +1232,7 @@
     } catch (e) {
       alert('Koneksi ke server gagal.');
     } finally {
-      if (btn) { btn.disabled = false; btn.textContent = '🔓 Buka Blokir'; }
+      if (btn) { btn.disabled = false; btn.textContent = 'Buka Blokir'; }
     }
   }
 
@@ -1244,7 +1535,7 @@
     const q = deviceQuery.trim().toLowerCase();
     return devicesCache.filter(d => {
       if (deviceFilter === 'online' && !d.is_online) return false;
-      if (deviceFilter === 'offline' && d.is_online) return false;
+      if (deviceFilter === 'dikenal' && d.status === 'Perangkat Asing') return false;
       if (deviceFilter === 'asing' && d.status !== 'Perangkat Asing') return false;
       if (q) {
         const hay = `${d.ip||''} ${d.mac||''} ${d.hostname||''} ${d.alias||''} ${d.vendor||''}`.toLowerCase();
@@ -1256,7 +1547,7 @@
 
   function setFilter(f) {
     deviceFilter = f;
-    ['online','all','offline','asing'].forEach(k => {
+    ['all','online','dikenal','asing'].forEach(k => {
       const el = document.getElementById('pill-' + k);
       const active = k === f;
       el.className = 'pill px-3 py-2 rounded-lg text-xs font-semibold border transition ' +
@@ -1269,13 +1560,149 @@
     renderDevices(devicesCache);
   }
 
+  // ======================================================================
+  // v13: Segmented Tabs, Durasi Online, PIN Lock, Backup/Restore
+  // ======================================================================
+  function switchTab(n) {
+    document.querySelectorAll('[data-dtab]').forEach(el => {
+      const show = el.dataset.dtab === String(n);
+      el.classList.toggle('hidden', !show);
+      if (show) {
+        el.style.animation = 'none';
+        void el.offsetWidth;
+        el.style.animation = '';
+      }
+    });
+    document.querySelectorAll('[data-tabbtn]').forEach(b => {
+      b.classList.toggle('active', b.dataset.tabbtn === String(n));
+    });
+  }
+
+  function fmtDur(sec) {
+    sec = Math.max(0, Math.floor(sec || 0));
+    if (sec >= 3600) {
+      const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60);
+      return m ? `${h}j ${m}m` : `${h}j`;
+    }
+    if (sec >= 60) return `${Math.floor(sec / 60)}m`;
+    return `${sec}d`;
+  }
+  function durBadge(d) {
+    if (!d.is_online || !(d.online_today_seconds > 0)) return '';
+    return `<div class="text-[10px] text-emerald-400/90 dur-badge font-semibold">Aktif hari ini: ${fmtDur(d.online_today_seconds)}</div>`;
+  }
+
+  // --- PIN Lock ---
+  let pinEntry = '';
+  function buildPinPad() {
+    const pad = document.getElementById('pin-pad');
+    if (!pad || pad.children.length) return;
+    const keys = ['1','2','3','4','5','6','7','8','9','','0','⌫'];
+    pad.innerHTML = keys.map(k => k
+      ? `<button type="button" class="pin-key" onclick="pinPress('${k}')">${k}</button>`
+      : '<span></span>').join('');
+  }
+  function pinPress(k) {
+    if (k === '⌫') pinEntry = pinEntry.slice(0, -1);
+    else if (pinEntry.length < 6) pinEntry += k;
+    renderPinDots();
+  }
+  function renderPinDots() {
+    document.querySelectorAll('#pin-dots .pin-digit').forEach((el, i) => {
+      el.textContent = i < pinEntry.length ? '●' : '';
+      el.style.borderColor = i < pinEntry.length ? '#34d399' : '';
+      el.style.color = i < pinEntry.length ? '#34d399' : '';
+    });
+  }
+  async function verifyPin() {
+    const err = document.getElementById('pin-error');
+    err.textContent = '';
+    if (pinEntry.length < 4) { err.textContent = 'PIN minimal 4 digit.'; return; }
+    try {
+      const r = await fetch('/api/settings/pin/verify', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin: pinEntry }),
+      });
+      const d = await r.json();
+      if (d.ok) {
+        sessionStorage.setItem('ng_unlock', '1');
+        document.getElementById('pin-lock').classList.add('hidden');
+      } else {
+        err.textContent = d.error || 'PIN salah.';
+        pinEntry = ''; renderPinDots();
+      }
+    } catch (e) { err.textContent = 'Koneksi ke server gagal.'; }
+  }
+  function checkPinLock() {
+    fetch('/api/settings').then(r => r.json()).then(s => {
+      if (s.pin_enabled && sessionStorage.getItem('ng_unlock') !== '1') {
+        pinEntry = ''; renderPinDots();
+        document.getElementById('pin-lock').classList.remove('hidden');
+        buildPinPad();
+      }
+    }).catch(() => {});
+  }
+  function openPinModal() { document.getElementById('pin-modal').classList.remove('hidden'); }
+  function closePinModal() { document.getElementById('pin-modal').classList.add('hidden'); }
+  async function savePin() {
+    const p = document.getElementById('pin-new').value.trim();
+    const c = document.getElementById('pin-confirm').value.trim();
+    const out = document.getElementById('pin-save-result');
+    out.classList.remove('hidden', 'text-emerald-400', 'text-red-400');
+    const show = (ok, msg) => {
+      out.textContent = msg;
+      out.classList.add(ok ? 'text-emerald-400' : 'text-red-400');
+    };
+    if (p && p !== c) { show(false, 'Konfirmasi PIN tidak cocok.'); return; }
+    if (p && !(p.length >= 4 && p.length <= 6 && /^\d+$/.test(p))) {
+      show(false, 'PIN harus 4-6 digit angka.'); return;
+    }
+    try {
+      const r = await fetch('/api/settings/pin', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin: p }),
+      });
+      const d = await r.json();
+      if (d.ok) {
+        show(true, p ? 'PIN aktif — dashboard terkunci saat dibuka kembali.' : 'PIN nonaktif.') ;
+        document.getElementById('pin-new').value = '';
+        document.getElementById('pin-confirm').value = '';
+        if (!p) sessionStorage.removeItem('ng_unlock');
+      } else {
+        show(false, '' + (d.error || 'Gagal menyimpan PIN.'));
+      }
+    } catch (e) { show(false, 'Koneksi ke server gagal.'); }
+  }
+
+  // --- Backup / Restore JSON ---
+  async function restoreBackup(input) {
+    const f = input.files && input.files[0];
+    if (!f) return;
+    try {
+      const data = JSON.parse(await f.text());
+      const devices = Array.isArray(data) ? data : (data.devices || []);
+      if (!devices.length) { alert('File backup tidak berisi data perangkat.'); return; }
+      if (!confirm(`Pulihkan ${devices.length} profil perangkat dari backup? Nama/alias tepercaya akan digabung.`)) return;
+      const r = await fetch('/api/backup/restore', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ devices }),
+      });
+      const d = await r.json();
+      alert(d.ok ? `${d.restored} perangkat berhasil dipulihkan.` : `Gagal: ${d.error || 'tidak diketahui'}`);
+    } catch (e) {
+      alert('File backup tidak valid: ' + e.message);
+    } finally {
+      input.value = '';
+    }
+  }
+
   function statusBadge(d) {
     let badge = '';
     if (d.is_blocked) {
-      badge += '<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-red-600/90 text-white border border-red-400/50 whitespace-nowrap">🚫 Diblokir</span> ';
+      badge += '<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-red-600/90 text-white border border-red-400/50 whitespace-nowrap inline-flex items-center gap-1"><svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M18.364 18.364A9 9 0 0 0 5.636 5.636m12.728 12.728A9 9 0 0 1 5.636 5.636m12.728 12.728L5.636 5.636"/></svg>Diblokir</span> ';
     }
     if (d.status === 'Perangkat Utama (Server)') {
-      return badge + '<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-violet-500/15 text-violet-300 border border-violet-500/30 whitespace-nowrap">🖥 Server Ini</span>';
+      return badge + '<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-violet-500/15 text-violet-300 border border-violet-500/30 whitespace-nowrap inline-flex items-center gap-1"><svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5.25 14.25h13.5m-13.5 0a3 3 0 0 1-3-3m3 3a3 3 0 1 0 0 6h13.5a3 3 0 1 0 0-6m-16.5-3a3 3 0 0 1 3-3h13.5a3 3 0 0 1 3 3m-19.5 0a4.5 4.5 0 0 1 .9-2.7L5.737 5.1a3.375 3.375 0 0 1 2.7-1.35h7.126c1.062 0 2.062.5 2.7 1.35l2.587 3.45a4.5 4.5 0 0 1 .9 2.7m0 0a3 3 0 0 1-3 3m0 3h.008v.008h-.008v-.008Zm0-6h.008v.008h-.008v-.008Zm-3 6h.008v.008h-.008v-.008Zm0-6h.008v.008h-.008v-.008Z"/></svg>Server Ini</span>';
     }
     const isAsing = d.status === 'Perangkat Asing';
     return badge + (isAsing
@@ -1312,6 +1739,7 @@
       ${d.alias && d.hostname ? `<div class="text-[10px] text-slate-500 truncate">host: ${esc(d.hostname)}</div>` : ''}
       <div class="text-[10px] text-slate-500 truncate">${esc(d.vendor || '')}</div>
       ${d.os_hint ? `<div class="text-[10px] text-sky-400/90 truncate">${esc(d.os_hint)}</div>` : ''}
+      ${durBadge(d)}
       <div class="text-[10px] text-slate-500 font-mono truncate">${esc(d.mac || '')}</div>
       <input class="alias-input w-full text-[11px] text-slate-300 mt-1 px-1 py-0.5 rounded"
              placeholder="Beri nama..." value="${esc(d.alias || '')}"
@@ -1323,16 +1751,16 @@
     const knownBtn = d.status === 'Perangkat Asing'
       ? `<button onclick="markKnown(${d.id})" class="text-[11px] px-2 py-1 rounded bg-sky-500/15 border border-sky-500/30 text-sky-300 hover:bg-sky-500/25 transition whitespace-nowrap">✓ Tandai Dikenal</button>`
       : '';
-    return `<button onclick="pingDevice(${d.id}, this)" class="text-[11px] px-2 py-1 rounded bg-violet-500/15 border border-violet-500/30 text-violet-300 hover:bg-violet-500/25 transition whitespace-nowrap">📶 Ping</button>
-      <button onclick="wolDevice(${d.id}, this)" class="text-[11px] px-2 py-1 rounded bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 hover:bg-indigo-500/25 transition whitespace-nowrap">🌙 Bangunkan</button>
-      <button onclick="auditDevice(${d.id}, this)" class="text-[11px] px-2 py-1 rounded bg-teal-500/15 border border-teal-500/30 text-teal-300 hover:bg-teal-500/25 transition whitespace-nowrap">🔍 Audit</button>
+    return `<button onclick="pingDevice(${d.id}, this)" class="text-[11px] px-2 py-1 rounded bg-violet-500/15 border border-violet-500/30 text-violet-300 hover:bg-violet-500/25 transition whitespace-nowrap">Ping</button>
+      <button onclick="wolDevice(${d.id}, this)" class="text-[11px] px-2 py-1 rounded bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 hover:bg-indigo-500/25 transition whitespace-nowrap">Bangunkan</button>
+      <button onclick="auditDevice(${d.id}, this)" class="text-[11px] px-2 py-1 rounded bg-teal-500/15 border border-teal-500/30 text-teal-300 hover:bg-teal-500/25 transition whitespace-nowrap">Audit</button>
       ${d.device_type !== 'router'
         ? (d.is_blocked
-          ? `<button onclick="unblockDevice(${d.id}, this)" class="text-[11px] px-2 py-1 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/30 transition whitespace-nowrap font-semibold">🔓 Buka Blokir</button>`
-          : `<button onclick="blockDevice(${d.id}, this)" class="text-[11px] px-2 py-1 rounded bg-red-500/15 border border-red-500/30 text-red-300 hover:bg-red-500/25 transition whitespace-nowrap">⛔ Blokir</button>`)
+          ? `<button onclick="unblockDevice(${d.id}, this)" class="text-[11px] px-2 py-1 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/30 transition whitespace-nowrap font-semibold">Buka Blokir</button>`
+          : `<button onclick="blockDevice(${d.id}, this)" class="text-[11px] px-2 py-1 rounded bg-red-500/15 border border-red-500/30 text-red-300 hover:bg-red-500/25 transition whitespace-nowrap">Blokir</button>`)
         : ''}
       ${knownBtn}
-      <button onclick="deleteDevice(${d.id})" class="text-[11px] px-2 py-1 rounded bg-red-500/10 border border-red-500/25 text-red-300 hover:bg-red-500/20 transition whitespace-nowrap">🗑 Hapus</button>
+      <button onclick="deleteDevice(${d.id})" class="text-[11px] px-2 py-1 rounded bg-red-500/10 border border-red-500/25 text-red-300 hover:bg-red-500/20 transition whitespace-nowrap">Hapus</button>
       <span id="ping-${d.id}" class="text-[10px] text-sky-300 self-center"></span>`;
   }
 
@@ -1404,6 +1832,7 @@
                    placeholder="Beri nama perangkat..." value="${esc(d.alias || '')}"
                    onchange="saveAlias(${d.id}, this.value)" />
             <div class="text-[10px] text-slate-500 mt-1">Terakhir aktif: ${fmtTime(d.last_seen)}</div>
+            ${durBadge(d)}
             <div class="mt-1.5">${qualityBadge(d)}</div>
             <div class="flex gap-2 mt-2 flex-wrap">${actionButtons(d)}</div>
           </div>
@@ -1440,7 +1869,7 @@
   }
 
   async function wolDevice(id, btn) {
-    if (btn) { btn.disabled = true; btn.textContent = '🌙 Mengirim...'; }
+    if (btn) { btn.disabled = true; btn.textContent = 'Mengirim...'; }
     try {
       const res = await fetch(`/api/devices/${id}/wol`, { method: 'POST' });
       const data = await res.json();
@@ -1451,7 +1880,7 @@
       const out = document.getElementById('ping-' + id);
       if (out) out.textContent = 'Error';
     } finally {
-      if (btn) { btn.disabled = false; btn.textContent = '🌙 Bangunkan'; }
+      if (btn) { btn.disabled = false; btn.textContent = 'Bangunkan'; }
     }
   }
 
@@ -1467,17 +1896,19 @@
     document.getElementById('audit-modal').classList.add('hidden');
   }
 
+  const ICO_SHIELD_OK = '<svg class="w-3.5 h-3.5 inline -mt-0.5" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75 11.25 15 15 9.75m-3-7.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285Z"/></svg>';
+  const ICO_ALERT = '<svg class="w-3.5 h-3.5 inline -mt-0.5" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126ZM12 15.75h.007v.008H12v-.008Z"/></svg>';
   const RATING_STYLE = {
-    'Aman':             { badge: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30', icon: '✅' },
-    'Perlu Perhatian':  { badge: 'bg-amber-500/15 text-amber-400 border-amber-500/30',     icon: '⚠️' },
-    'Berisiko Tinggi':  { badge: 'bg-red-500/15 text-red-400 border-red-500/30',           icon: '🚨' },
-    'Tidak Terjangkau': { badge: 'bg-slate-700/60 text-slate-400 border-slate-600/50',     icon: '⚫' },
+    'Aman':             { badge: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30', icon: ICO_SHIELD_OK },
+    'Perlu Perhatian':  { badge: 'bg-amber-500/15 text-amber-400 border-amber-500/30',     icon: ICO_ALERT },
+    'Berisiko Tinggi':  { badge: 'bg-red-500/15 text-red-400 border-red-500/30',           icon: ICO_ALERT },
+    'Tidak Terjangkau': { badge: 'bg-slate-700/60 text-slate-400 border-slate-600/50',     icon: '' },
   };
 
   function renderAuditResult(data, ip) {
     const body = document.getElementById('audit-body');
     if (!data.ok) {
-      body.innerHTML = `<p class="text-red-400">❌ ${esc(data.error || 'Audit gagal')}</p>`;
+      body.innerHTML = `<p class="text-red-400">${esc(data.error || 'Audit gagal')}</p>`;
       return;
     }
     const st = RATING_STYLE[data.rating] || RATING_STYLE['Tidak Terjangkau'];
@@ -1499,7 +1930,7 @@
         <p class="text-[11px] text-slate-500 mt-1.5">${data.closed_count || 0} port lain tertutup</p>
       </div>
       <div class="rounded-lg bg-slate-800/70 border border-slate-700/60 px-3 py-2.5 text-xs text-slate-300 leading-relaxed">
-        💡 ${esc(data.advice || '')}
+        ${esc(data.advice || '')}
       </div>`;
   }
 
@@ -1512,7 +1943,7 @@
       renderAuditResult(data);
     } catch (e) {
       document.getElementById('audit-body').innerHTML =
-        '<p class="text-red-400">❌ Koneksi ke server gagal.</p>';
+        '<p class="text-red-400">Koneksi ke server gagal.</p>';
     } finally {
       if (btn) btn.disabled = false;
     }
@@ -1627,7 +2058,7 @@
       const when = e.timestamp ? new Date(e.timestamp).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' }) : '';
       const name = e.hostname || e.ip || 'Perangkat';
       return `<div class="fade-in flex items-start gap-2.5 rounded-lg border px-3 py-2 text-sm ${join ? 'border-emerald-500/30 bg-emerald-500/5' : 'border-slate-700/60 bg-slate-800/40'}">
-        <span class="mt-0.5">${join ? '🟢' : '⚫'}</span>
+        <span class="mt-1 inline-block w-2 h-2 rounded-full ${join ? 'bg-emerald-400' : 'bg-slate-500'}"></span>
         <div class="flex-1 min-w-0">
           <p class="text-xs font-semibold ${join ? 'text-emerald-400' : 'text-slate-400'}">${join ? 'Bergabung ke WiFi' : 'Terputus dari WiFi'}</p>
           <p class="text-xs text-slate-300 truncate">${esc(name)} <span class="font-mono text-slate-500">${esc(e.ip || '')}</span></p>
@@ -1711,9 +2142,9 @@
     const serverLine = st.server ? `<p class="text-xs text-slate-500">Server: ${esc(st.server)}</p>` : '';
     const errLine = st.error ? `<p class="text-xs text-amber-400">${esc(st.error)}</p>` : '';
     box.innerHTML = `
-      <p>⬇ Download: <b class="text-emerald-400">${st.download_mbps != null ? st.download_mbps.toFixed(2) : '--'} Mbps</b></p>
-      <p>⬆ Upload: <b class="text-sky-400">${st.upload_mbps != null ? st.upload_mbps.toFixed(2) : '--'} Mbps</b></p>
-      <p>⏱ Ping: <b>${st.ping_ms != null ? st.ping_ms.toFixed(0) : '--'} ms</b></p>
+      <p>Download: <b class="text-emerald-400">${st.download_mbps != null ? st.download_mbps.toFixed(2) : '--'} Mbps</b></p>
+      <p>Upload: <b class="text-sky-400">${st.upload_mbps != null ? st.upload_mbps.toFixed(2) : '--'} Mbps</b></p>
+      <p>Ping: <b>${st.ping_ms != null ? st.ping_ms.toFixed(0) : '--'} ms</b></p>
       ${serverLine}${errLine}
       ${st.timestamp ? `<p class="text-xs text-slate-500">${new Date(st.timestamp).toLocaleString('id-ID')}</p>` : ''}`;
   }
@@ -1839,8 +2270,8 @@
     document.getElementById('print-report').innerHTML = `
       <div style="max-width:800px;margin:0 auto;font-size:12px;color:#0f172a">
         <div style="border-bottom:3px solid #059669;padding-bottom:10px;margin-bottom:14px">
-          <h1 style="font-size:20px;margin:0">🛡️ NetGuard Monitor — Laporan Audit Keamanan Jaringan</h1>
-          <p style="margin:4px 0 0;color:#475569">Dicetak: ${escH(now)} • Versi v11.0</p>
+          <h1 style="font-size:20px;margin:0">NetGuard Monitor — Laporan Audit Keamanan Jaringan</h1>
+          <p style="margin:4px 0 0;color:#475569">Dicetak: ${escH(now)} • Versi v13.0</p>
         </div>
         <table class="pr-table" style="margin-bottom:14px">
           <tr><th>Skor Kesehatan Jaringan</th><td><b>${escH(score)}</b></td>
@@ -1860,7 +2291,7 @@
         <table class="pr-table"><tr><th>Waktu</th><th>Event</th><th>Nama</th><th>IP</th></tr>${eventRows || '<tr><td colspan="4">Belum ada data</td></tr>'}</table>
         <h2 style="font-size:14px;margin:14px 0 6px">Log Keamanan Terkini</h2>
         <table class="pr-table"><tr><th>Waktu</th><th>Judul</th><th>Severity</th><th>Deskripsi</th></tr>${alertRows || '<tr><td colspan="4">Belum ada peringatan</td></tr>'}</table>
-        <p style="margin-top:16px;color:#64748b;font-size:10px">Generated by NetGuard Monitor v11.0 • Dikembangkan oleh Rizky Rama Yendra</p>
+        <p style="margin-top:16px;color:#64748b;font-size:10px">Generated by NetGuard Monitor v13.0 • Dikembangkan oleh Rizky Rama Yendra</p>
       </div>`;
 
     setTimeout(() => { window.print(); if (btn) btn.disabled = false; }, 150);
@@ -1887,7 +2318,7 @@
     } finally {
       speedtestRunning = false;
       btn.disabled = false;
-      btn.textContent = '⚡ Jalankan Speedtest';
+      btn.textContent = 'Jalankan Speedtest';
     }
   }
 
@@ -1902,7 +2333,7 @@
     } catch (e) { console.warn(e); }
     setTimeout(() => {
       btn.disabled = false;
-      btn.textContent = '🔄 Scan Ulang Jaringan';
+      btn.textContent = 'Scan Ulang Jaringan';
       prog.classList.add('hidden');
     }, 8000);
   }
@@ -2025,12 +2456,12 @@
       });
       const data = await res.json();
       showRouterResult(data.ok, data.ok
-        ? (data.mikrotik_configured ? '✅ Pengaturan MikroTik tersimpan & siap digunakan.' : '✅ Pengaturan router tersimpan.')
-        : '❌ Gagal menyimpan.');
+        ? (data.mikrotik_configured ? 'Pengaturan MikroTik tersimpan & siap digunakan.' : 'Pengaturan router tersimpan.')
+        : 'Gagal menyimpan.');
     } catch (e) {
-      showRouterResult(false, '❌ Koneksi ke server gagal.');
+      showRouterResult(false, 'Koneksi ke server gagal.');
     } finally {
-      btn.disabled = false; btn.textContent = '💾 Simpan Pengaturan Router';
+      btn.disabled = false; btn.textContent = 'Simpan Pengaturan Router';
     }
   }
 
@@ -2045,12 +2476,12 @@
       const res = await fetch('/api/settings/router/test', { method: 'POST' });
       const data = await res.json();
       el.className = 'text-xs rounded-lg px-3 py-2 ' + (data.ok ? 'bg-emerald-500/10 text-emerald-300' : 'bg-red-500/10 text-red-300');
-      el.textContent = (data.ok ? '✅ ' : '❌ ') + (data.message || '');
+      el.textContent = (data.ok ? '' : '') + (data.message || '');
     } catch (e) {
       el.className = 'text-xs rounded-lg px-3 py-2 bg-red-500/10 text-red-300';
-      el.textContent = '❌ Gagal menghubungi server.';
+      el.textContent = 'Gagal menghubungi server.';
     } finally {
-      btn.disabled = false; btn.textContent = '🧪 Tes Koneksi MikroTik';
+      btn.disabled = false; btn.textContent = 'Tes Koneksi MikroTik';
     }
   }
 
@@ -2079,7 +2510,7 @@
         }
         body.innerHTML = `
           <div class="rounded-lg bg-sky-500/10 border border-sky-500/30 px-3 py-2.5 text-xs text-sky-300">
-            ℹ️ Mode <b>Router Standar</b> — blokir manual via halaman admin router.
+            Mode <b>Router Standar</b> — blokir manual via halaman admin router.
           </div>
           <div>
             <p class="text-xs text-slate-400 mb-1">Alamat MAC perangkat (sudah disalin ke clipboard):</p>
@@ -2090,19 +2521,19 @@
             <li>Cari menu <b>Access Control</b> / <b>Parent Control</b> / <b>DHCP Binding</b></li>
             <li>Tempel MAC di daftar blokir / tethering</li>
           </ol>
-          ${data.router_url ? `<button onclick="window.open('${esc(data.router_url)}','_blank')" class="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-sm font-semibold transition text-white">🌐 Buka Halaman Router</button>` : ''}`;
+          ${data.router_url ? `<button onclick="window.open('${esc(data.router_url)}','_blank')" class="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-sm font-semibold transition text-white">Buka Halaman Router</button>` : ''}`;
       } else {
         const ok = !!data.ok;
         body.innerHTML = `
           <div class="rounded-lg ${ok ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' : 'bg-red-500/10 border-red-500/30 text-red-300'} border px-3 py-2.5 text-xs">
-            ${ok ? '✅' : '❌'} ${esc(data.message || data.error || '')}
+            ${ok ? '' : ''} ${esc(data.message || data.error || '')}
           </div>
           ${data.mode === 'mikrotik' ? '<p class="text-[11px] text-slate-500">Rule firewall "NetGuard Block" aktif di router. Untuk membuka blokir, hapus rule tersebut di /ip firewall filter.</p>' : ''}`;
       }
       openBlockModal();
     } catch (e) {
       document.getElementById('block-body').innerHTML =
-        '<p class="text-red-400">❌ Koneksi ke server gagal.</p>';
+        '<p class="text-red-400">Koneksi ke server gagal.</p>';
       openBlockModal();
     } finally {
       if (btn) btn.disabled = false;
@@ -2121,6 +2552,135 @@
   }
   function openAboutModal() { document.getElementById('about-modal').classList.remove('hidden'); }
   function closeAboutModal() { document.getElementById('about-modal').classList.add('hidden'); }
+
+  // ======================================================================
+  // AI Commander & Pengaturan AI
+  // ======================================================================
+  function openAiModal() {
+    document.getElementById('ai-modal').classList.remove('hidden');
+    loadAiStatus();
+    loadAiSettings();
+  }
+  function closeAiModal() { document.getElementById('ai-modal').classList.add('hidden'); }
+
+  function aiOut(html, isHtml) {
+    const el = document.getElementById('ai-output');
+    el.classList.remove('hidden');
+    el.innerHTML = isHtml ? html : esc(html);
+  }
+
+  function aiStripHtml(s) {
+    return String(s || '').replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+  }
+
+  async function loadAiStatus() {
+    const el = document.getElementById('ai-status');
+    try {
+      const st = await (await fetch('/api/ai/status')).json();
+      if (!st.enabled) {
+        el.innerHTML = '<span class="text-amber-400 font-semibold">AI dinonaktifkan</span> — aktifkan di Pengaturan AI di bawah.';
+      } else if (!st.configured) {
+        el.innerHTML = '<span class="text-amber-400 font-semibold">Belum ada API key</span> — isi Primary/Backup API Key. Provider dideteksi otomatis dari prefix key.';
+      } else {
+        const p = st.primary || {};
+        const b = st.backup || {};
+        el.innerHTML = `Provider aktif: <b class="text-sky-300">${esc(p.provider || '-')}</b>` +
+          (b.provider ? ` • Cadangan: <b class="text-slate-300">${esc(b.provider)}</b>` : '') +
+          (p.model ? ` • Model: <span class="font-mono text-slate-400">${esc(p.model)}</span>` : '');
+      }
+    } catch (e) {
+      el.textContent = 'Gagal memuat status AI.';
+    }
+  }
+
+  async function loadAiSettings() {
+    try {
+      const s = await (await fetch('/api/settings')).json();
+      document.getElementById('ai-key-primary').value = s.ai_primary_key || '';
+      document.getElementById('ai-key-backup').value = s.ai_backup_key || '';
+      document.getElementById('ai-base-url').value = s.ai_base_url || '';
+      document.getElementById('ai-model').value = s.ai_model || '';
+      document.getElementById('ai-enabled').checked = !!s.ai_enabled;
+    } catch (e) { console.warn('Gagal memuat pengaturan AI', e); }
+  }
+
+  async function saveAiSettings() {
+    const body = {
+      enabled: document.getElementById('ai-enabled').checked,
+      primary_key: document.getElementById('ai-key-primary').value.trim(),
+      backup_key: document.getElementById('ai-key-backup').value.trim(),
+      base_url: document.getElementById('ai-base-url').value.trim(),
+      model: document.getElementById('ai-model').value.trim(),
+    };
+    try {
+      const res = await fetch('/api/settings/ai', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      });
+      const data = await res.json();
+      toast(data.ok ? 'Pengaturan AI disimpan' : (data.error || 'Gagal menyimpan'), !data.ok);
+      loadAiStatus();
+    } catch (e) { toast('Gagal menghubungi server', true); }
+  }
+
+  async function aiAsk() {
+    const q = document.getElementById('ai-input').value.trim();
+    if (!q) { toast('Ketik pertanyaan dulu', true); return; }
+    const btn = document.getElementById('btn-ai-ask');
+    btn.disabled = true;
+    aiOut('Memproses...');
+    try {
+      const res = await fetch('/api/ai/ask', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: q, kind: 'dashboard' }),
+      });
+      const data = await res.json();
+      if (data.ok && data.text) {
+        aiOut(esc(aiStripHtml(data.text)));
+      } else {
+        aiOut(esc(data.error || 'AI tidak merespons — periksa API key di Pengaturan AI.'));
+      }
+    } catch (e) {
+      aiOut('Gagal terhubung ke server AI.');
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function aiQuick(cmd) {
+    aiOut('Menjalankan perintah AI: ' + cmd + ' ...');
+    try {
+      const res = await fetch('/api/ai/command', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ instruction: cmd }),
+      });
+      const data = await res.json();
+      if (data.ok && data.response) {
+        aiOut(esc(aiStripHtml(data.response)));
+        fetchInitialData();
+      } else {
+        aiOut(esc(data.error || 'Perintah gagal'));
+      }
+    } catch (e) {
+      aiOut('Gagal menjalankan perintah AI.');
+    }
+  }
+
+  async function aiTest() {
+    aiOut('Menguji koneksi provider AI...');
+    try {
+      const res = await fetch('/api/ai/ask', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: 'Balas hanya dengan satu kata: OK', kind: 'test' }),
+      });
+      const data = await res.json();
+      aiOut(esc(data.ok
+        ? `Koneksi berhasil! ${data.text || ''}`
+        : `Koneksi gagal: ${data.error || 'periksa API key'}`));
+      loadAiStatus();
+    } catch (e) {
+      aiOut('Gagal menghubungi server.');
+    }
+  }
 
   async function loadTelegramSettings() {
     try {
@@ -2156,12 +2716,12 @@
       });
       const data = await res.json();
       showTgResult(data.ok, data.ok
-        ? (data.configured ? '✅ Pengaturan Telegram tersimpan & bot aktif.' : '✅ Pengaturan tersimpan (isi token & chat ID untuk mengaktifkan).')
-        : '❌ Gagal menyimpan pengaturan.');
+        ? (data.configured ? 'Pengaturan Telegram tersimpan & bot aktif.' : 'Pengaturan tersimpan (isi token & chat ID untuk mengaktifkan).')
+        : 'Gagal menyimpan pengaturan.');
     } catch (e) {
-      showTgResult(false, '❌ Koneksi ke server gagal.');
+      showTgResult(false, 'Koneksi ke server gagal.');
     } finally {
-      btn.disabled = false; btn.textContent = '💾 Simpan';
+      btn.disabled = false; btn.textContent = 'Simpan';
     }
   }
 
@@ -2173,11 +2733,11 @@
     try {
       const res = await fetch('/api/settings/telegram/test', { method: 'POST' });
       const data = await res.json();
-      showTgResult(data.ok, (data.ok ? '✅ ' : '❌ ') + (data.message || ''));
+      showTgResult(data.ok, (data.ok ? '' : '') + (data.message || ''));
     } catch (e) {
-      showTgResult(false, '❌ Gagal menghubungi server.');
+      showTgResult(false, 'Gagal menghubungi server.');
     } finally {
-      btn.disabled = false; btn.textContent = '📨 Tes Kirim ke Telegram';
+      btn.disabled = false; btn.textContent = 'Tes Kirim ke Telegram';
     }
   }
 
@@ -2185,6 +2745,7 @@
   document.addEventListener('click', (e) => {
     if (e.target.id === 'telegram-modal') closeTelegramModal();
     if (e.target.id === 'about-modal') closeAboutModal();
+    if (e.target.id === 'ai-modal') closeAiModal();
     if (e.target.id === 'audit-modal') closeAuditModal();
     if (e.target.id === 'router-modal') closeRouterModal();
     if (e.target.id === 'block-modal') closeBlockModal();
@@ -2192,7 +2753,7 @@
     if (!pop.classList.contains('hidden') && !pop.contains(e.target)) closeTypePopover();
   });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') { closeTelegramModal(); closeAboutModal(); closeAuditModal(); closeRouterModal(); closeBlockModal(); closeTypePopover(); }
+    if (e.key === 'Escape') { closeTelegramModal(); closeAboutModal(); closeAiModal(); closeAuditModal(); closeRouterModal(); closeBlockModal(); closeTypePopover(); }
   });
 
   // ======================================================================
@@ -2217,6 +2778,8 @@
     applyTheme(saved || systemTheme(), !!saved);
   } catch (e) { applyTheme('light', false); }
 
+  switchTab(1);
+  checkPinLock();
   connectWS();
   loadAlerts();
   loadScanInterval();

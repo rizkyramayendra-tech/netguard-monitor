@@ -186,21 +186,14 @@ def mac_vendor(mac: str) -> str:
 # ---------------------------------------------------------------------
 # Ping Sweep + System ARP Cache (fallback tanpa Npcap/root)
 # ---------------------------------------------------------------------
-def _ping_once(ip: str, timeout_ms: int = 500) -> bool:
-    """Ping satu host; kembalikan True jika merespons."""
-    if platform.system() == "Windows":
-        cmd = ["ping", "-n", "1", "-w", str(timeout_ms), ip]
-    else:
-        cmd = ["ping", "-c", "1", "-W", "1", ip]
+def _tcp_seed_once(ip: str, port: int = 80, timeout: float = 0.4) -> bool:
+    """TCP connect cepat ke satu port — sekalian 'men-seed' tabel ARP
+    kernel untuk IP target tanpa perlu spawn proses ping."""
     try:
-        proc = subprocess.run(
-            cmd,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=3,
-        )
-        return proc.returncode == 0
-    except Exception:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.settimeout(timeout)
+            return sock.connect_ex((ip, port)) == 0
+    except OSError:
         return False
 
 
@@ -238,11 +231,42 @@ def _get_arp_table() -> Dict[str, str]:
     return table
 
 
+# Cache fingerprint per MAC: hostname & vendor tidak berubah sering,
+# jadi scan berikutnya nyaris instan untuk perangkat yang sama.
+_FP_CACHE: Dict[str, Dict] = {}
+_FP_TTL = 900.0  # detik
+_FP_LOCK = threading.Lock()
+
+
+def _fp_get(mac: str) -> Optional[Dict]:
+    with _FP_LOCK:
+        entry = _FP_CACHE.get((mac or "").upper())
+        if entry and time.time() - entry.get("ts", 0) < _FP_TTL:
+            return entry
+        return None
+
+
+def _fp_set(mac: str, hostname: str = "", vendor: str = "") -> None:
+    mac = (mac or "").upper()
+    if not mac or mac == "00:00:00:00:00:00":
+        return
+    with _FP_LOCK:
+        if len(_FP_CACHE) > 500:
+            _FP_CACHE.clear()
+        _FP_CACHE[mac] = {
+            "hostname": hostname or "",
+            "vendor": vendor or "",
+            "ts": time.time(),
+        }
+
+
 def ping_sweep_devices(subnet: str, max_hosts: int = 254) -> List[Dict]:
     """Ping sweep seluruh host subnet secara konkuren, lalu cocokkan
     dengan tabel ARP OS untuk mendapatkan alamat MAC.
 
-    Metode ini andal di Windows biasa tanpa Npcap/Administrator.
+    v13: pembacaan tabel ARP dilakukan SEBELUM & SESUDAH sweep — IP yang
+    hanya merespons ARP (HP tidur yang memblokir ICMP) tetap terdeteksi
+    (zero-miss). Hostname/vendor di-cache per MAC agar scan ulang cepat.
     """
     try:
         network = ipaddress.ip_network(subnet, strict=False)
@@ -257,34 +281,61 @@ def ping_sweep_devices(subnet: str, max_hosts: int = 254) -> List[Dict]:
     if not hosts:
         return []
 
-    alive_ips: List[str] = []
-    workers = min(128, len(hosts))
+    host_set = set(hosts)
+
+    # Snapshot ARP sebelum sweep (perangkat tidur yang sudah dikenal)
+    arp_pre = _get_arp_table()
+
+    # Seed ARP super cepat: TCP connect ke port 80 untuk seluruh host
+    # secara paralel (murni socket — tanpa spawn proses ping.exe).
+    # Kernel tetap mengirim ARP request, sehingga host hidup mengisi
+    # tabel ARP walau port 80 difilter; host mati tidak merespons.
+    alive_set: set = set()
+    workers = min(254, len(hosts))
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = {pool.submit(_ping_once, ip): ip for ip in hosts}
+        futures = {pool.submit(_tcp_seed_once, ip): ip for ip in hosts}
         for fut in as_completed(futures):
             ip = futures[fut]
             try:
                 if fut.result():
-                    alive_ips.append(ip)
+                    alive_set.add(ip)
             except Exception:
                 pass
+
+    # Snapshot ARP sesudah seed: SEMUA entry subnet pada tabel ARP
+    # dianggap hidup — TCP seed baru saja memicu ARP request, jadi
+    # host yang memblokir ICMP/TCP (HP tidur) tetap terdeteksi.
+    # Entry stale otomatis gugur saat cache ARP OS kedaluwarsa.
+    arp_post = _get_arp_table()
+    post_ips = {ip for ip in arp_post if ip in host_set}
+    alive_set |= post_ips
+
+    alive_ips = sorted(
+        alive_set, key=lambda x: tuple(int(p) for p in x.split("."))
+    )
 
     if not alive_ips:
         return []
 
-    # Beri ARP cache sedikit waktu untuk terisi, lalu baca tabel
-    arp_table = _get_arp_table()
-
     now = datetime.now(timezone.utc).isoformat()
     devices: List[Dict] = []
-    for ip in sorted(alive_ips, key=lambda x: tuple(int(p) for p in x.split("."))):
-        mac = arp_table.get(ip, "00:00:00:00:00:00")
+    for ip in sorted(alive_set, key=lambda x: tuple(int(p) for p in x.split("."))):
+        mac = arp_post.get(ip) or arp_pre.get(ip, "00:00:00:00:00:00")
+        cached = _fp_get(mac)
+        # Hostname sengaja dikosongkan di sini — resolusi (NetBIOS/reverse
+        # DNS) dilakukan paralel di enrich_devices agar scan tetap cepat.
+        hostname = (cached or {}).get("hostname") or ""
+        vendor = (cached or {}).get("vendor") or ""
+        if not vendor or vendor == "Vendor Tidak Diketahui":
+            vendor = mac_vendor(mac) if mac != "00:00:00:00:00:00:00" else "Vendor Tidak Diketahui"
+        if mac != "00:00:00:00:00:00:00":
+            _fp_set(mac, hostname, vendor)
         devices.append(
             {
                 "ip": ip,
                 "mac": mac,
-                "hostname": _resolve_hostname(ip),
-                "vendor": mac_vendor(mac) if mac != "00:00:00:00:00:00" else "Vendor Tidak Diketahui",
+                "hostname": hostname,
+                "vendor": vendor,
                 "last_seen": now,
             }
         )
@@ -353,6 +404,24 @@ _VENDOR_RULES = [
 # Port TCP yang di-probe untuk perangkat belum terklasifikasi
 _PROBE_PORTS = (445, 135, 139, 554, 8008, 8009, 7000, 9100, 515, 631)
 _PROBE_TIMEOUT = 0.5
+
+# Port layanan MikroTik — di-probe pada latency check agar router/gateway
+# terukur akurat (Winbox 8291, API 8728, DNS 53).
+MIKROTIK_PORTS = (8291, 8728, 53)
+
+
+def probe_mikrotik_ports(ip: str, timeout: float = 0.5) -> List[int]:
+    """Cek port layanan MikroTik yang terbuka pada sebuah IP."""
+    open_ports: List[int] = []
+    with ThreadPoolExecutor(max_workers=len(MIKROTIK_PORTS)) as pool:
+        futures = {pool.submit(_port_open, ip, p): p for p in MIKROTIK_PORTS}
+        for fut in as_completed(futures):
+            try:
+                if fut.result():
+                    open_ports.append(futures[fut])
+            except Exception:
+                pass
+    return sorted(open_ports)
 
 
 def _port_open(ip: str, port: int) -> bool:
@@ -467,8 +536,12 @@ def _probe_unclassified(devices: List[Dict], gateway_ip: Optional[str]) -> None:
 # ---------------------------------------------------------------------
 # Port umum yang merespons pada HP/router modern walau ICMP di-drop.
 # 62078 = Apple (iOS lockdownd), 5555 = Android ADB, 8008/8009 = Cast,
-# 5353 = mDNS, 9100 = printer, 445/135/139 = Windows, 80/443/22/8080 umum.
-_LATENCY_PORTS = (62078, 5555, 8008, 8009, 5353, 80, 443, 22, 8080, 445, 9100)
+# 5353 = mDNS, 9100 = printer, 445/135/139 = Windows, 80/443/22/8080 umum,
+# 8291/8728/53 = MikroTik (Winbox/API/DNS).
+_LATENCY_PORTS = (
+    8291, 8728, 53,
+    62078, 5555, 8008, 8009, 5353, 80, 443, 22, 8080, 445, 9100,
+)
 _TCP_PROBE_TIMEOUT = 0.7
 
 
@@ -831,27 +904,44 @@ def _run_discovery() -> Dict[str, str]:
     return names
 
 
+def _refresh_discovery_cache() -> None:
+    """Worker latar belakang: segarkan cache nama SSDP/mDNS (non-blocking)."""
+    global _DISCOVERY_CACHE
+    try:
+        discovered = _run_discovery()
+        now = time.time()
+        for ip, name in discovered.items():
+            if name:
+                with _FP_LOCK:
+                    _DISCOVERY_CACHE[ip] = (name, now)
+    except Exception as exc:
+        logger.debug("Refresh discovery cache gagal: %s", exc)
+
+
 def _apply_discovery_names(devices: List[Dict]) -> None:
-    """Isi hostname kosong memakai hasil SSDP/mDNS (dengan cache TTL)."""
+    """Isi hostname kosong memakai hasil SSDP/mDNS (cache TTL, non-blocking).
+
+    Refresh cache berjalan di thread latar belakang agar waktu scan
+    tetap di bawah target 1.5 detik; nama hasil discovery baru
+    dipakai pada siklus scan berikutnya.
+    """
     global _LAST_DISCOVERY
     need = [d for d in devices if not d.get("hostname") and d.get("ip")]
     if not need:
         return
 
     now = time.time()
-    stale = (now - _LAST_DISCOVERY) > _DISCOVERY_TTL
-    if stale:
-        try:
-            discovered = _run_discovery()
-            _LAST_DISCOVERY = now
-            for ip, name in discovered.items():
-                if name:
-                    _DISCOVERY_CACHE[ip] = (name, now)
-        except Exception as exc:
-            logger.debug("Discovery nama gagal: %s", exc)
+    if (now - _LAST_DISCOVERY) > _DISCOVERY_TTL:
+        _LAST_DISCOVERY = now
+        threading.Thread(
+            target=_refresh_discovery_cache,
+            name="netguard-discovery", daemon=True,
+        ).start()
 
+    with _FP_LOCK:
+        cache_snapshot = dict(_DISCOVERY_CACHE)
     for d in need:
-        cached = _DISCOVERY_CACHE.get(d["ip"])
+        cached = cache_snapshot.get(d["ip"])
         if cached and (now - cached[1]) < _DISCOVERY_TTL * 2 and not d.get("hostname"):
             d["hostname"] = cached[0]
 
@@ -865,7 +955,7 @@ def _nbtstat_name(ip: str) -> str:
         return ""
     try:
         out = subprocess.check_output(
-            ["nbtstat", "-A", ip], text=True, stderr=subprocess.DEVNULL, timeout=4
+            ["nbtstat", "-A", ip], text=True, stderr=subprocess.DEVNULL, timeout=1.5
         )
         # Baris tabel nama: "<00>  UNIQUE      Registered" -> nama di kolom pertama
         for line in out.splitlines():
@@ -879,15 +969,32 @@ def _nbtstat_name(ip: str) -> str:
     return ""
 
 
+def _run_bounded(fn, timeout: float, *args):
+    """Jalankan fn di thread daemon dengan batas waktu — subprocess
+    seperti nbtstat bisa mengabaikan timeout kill di Windows."""
+    result: List = []
+
+    def _work() -> None:
+        try:
+            result.append(fn(*args))
+        except Exception:
+            pass
+
+    t = threading.Thread(target=_work, daemon=True)
+    t.start()
+    t.join(timeout=timeout)
+    return result[0] if result else None
+
+
 def _resolve_hostname_parallel(ip: str, current: str) -> str:
-    """Perkaya hostname: pertahankan hasil lama, fallback ke NetBIOS."""
+    """Perkaya hostname: pertahankan hasil lama, fallback ke NetBIOS
+    dan reverse DNS secara PARALEL (batas waktu = yang terlambat)."""
     if current:
         return current
-    # Coba NetBIOS dulu (cepat di LAN Windows), lalu reverse DNS
-    name = _nbtstat_name(ip)
-    if name:
-        return name
-    return _resolve_hostname(ip)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_nbt = pool.submit(_run_bounded, _nbtstat_name, 1.5, ip)
+        f_dns = pool.submit(_resolve_hostname, ip)
+        return f_nbt.result() or f_dns.result() or ""
 
 
 def enrich_devices(devices: List[Dict], gateway_ip: Optional[str] = None) -> List[Dict]:
@@ -900,6 +1007,19 @@ def enrich_devices(devices: List[Dict], gateway_ip: Optional[str] = None) -> Lis
     """
     if not devices:
         return devices
+
+    # Terapkan cache fingerprint per MAC (hostname/vendor stabil)
+    for d in devices:
+        mac = (d.get("mac") or "").upper()
+        cached = _fp_get(mac)
+        if not cached:
+            continue
+        if not d.get("hostname") and cached.get("hostname"):
+            d["hostname"] = cached["hostname"]
+        if (not d.get("vendor") or d.get("vendor") == "Vendor Tidak Diketahui") \
+                and cached.get("vendor"):
+            d["vendor"] = cached["vendor"]
+        _fp_set(mac, d.get("hostname", ""), d.get("vendor", ""))
 
     workers = min(32, len(devices))
     with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -1019,7 +1139,9 @@ def arp_scan(
         conf.verb = 0
         try:
             packet = Ether(dst="ff:ff:ff:ff:ff:ff") / ARP(pdst=subnet)
-            answered, _unanswered = srp(packet, timeout=timeout, retry=1, verbose=0)
+            # Timeout ketat agar total scan < 1.5 detik; host yang terlewat
+            # tetap ditangkap oleh ping sweep + tabel ARP OS di bawah.
+            answered, _unanswered = srp(packet, timeout=1.0, retry=0, verbose=0)
             scapy_ok = True
             for _sent, received in answered:
                 ip = received.psrc
@@ -1029,7 +1151,7 @@ def arp_scan(
                     {
                         "ip": ip,
                         "mac": mac,
-                        "hostname": _resolve_hostname(ip),
+                        "hostname": "",
                         "vendor": mac_vendor(mac),
                         "last_seen": now,
                     }
@@ -1161,11 +1283,20 @@ def _get_local_mac() -> str:
 
 
 def _resolve_hostname(ip: str) -> str:
-    """Reverse DNS lookup ringan dengan timeout singkat."""
-    try:
-        return socket.gethostbyaddr(ip)[0]
-    except (socket.herror, socket.gaierror, OSError):
-        return ""
+    """Reverse DNS lookup dengan timeout ketat — gethostbyaddr tidak
+    menerima parameter timeout sehingga dibatasi via thread."""
+    result: List[str] = []
+
+    def _lookup() -> None:
+        try:
+            result.append(socket.gethostbyaddr(ip)[0])
+        except Exception:
+            pass
+
+    t = threading.Thread(target=_lookup, daemon=True)
+    t.start()
+    t.join(timeout=1.0)
+    return result[0] if result else ""
 
 
 # ---------------------------------------------------------------------
@@ -1329,13 +1460,50 @@ def _get_arp_cache_mac(ip: str) -> Optional[str]:
     return None
 
 
-def scan_and_classify(known_macs: Dict[str, str]) -> Dict[str, List[Dict]]:
+def normalize_identity_name(name: str) -> str:
+    """Normalisasi hostname untuk pencocokan identitas (Smart Identity).
+
+    DHCP/mDNS/NetBIOS kadang mengubah kapitalisasi, spasi, atau sufiks
+    domain ("HP-ANDI.local" -> "hp-andi").
+    """
+    name = (name or "").strip().lower()
+    for suffix in (".local", ".lan", ".home"):
+        if name.endswith(suffix):
+            name = name[: -len(suffix)]
+    return re.sub(r"[^a-z0-9\-]+", "-", name).strip("-")
+
+
+def _match_known_identity(
+    hostname: str, alias: str, known_hosts: Dict[str, Dict]
+) -> Optional[Dict]:
+    """Cari perangkat dikenal (is_known=1) berdasarkan hostname/alias.
+
+    Dipakai agar HP yang merotasi MAC acak tetap mewarisi status
+    dipercaya & alias kustom pemiliknya.
+    """
+    for candidate in (hostname, alias):
+        key = normalize_identity_name(candidate)
+        if key and key in known_hosts:
+            return known_hosts[key]
+    return None
+
+
+def scan_and_classify(
+    known_macs: Dict[str, str],
+    known_hosts: Optional[Dict[str, Dict]] = None,
+) -> Dict[str, List[Dict]]:
     """Pindai jaringan lalu klasifikasikan perangkat.
 
     known_macs : kamus {mac_address: device_id} yang sudah dikenal sistem.
+    known_hosts: kamus {hostname ternormalisasi: info perangkat is_known=1}
+                 untuk Smart Identity Continuity (MAC rotasi).
+
     Mengembalikan {"known": [...], "unknown": [...]} di mana setiap item
     sudah memiliki kunci 'is_new' dan 'status' berbahasa Indonesia.
     """
+    import time as _time
+
+    _t0 = _time.perf_counter()
     anomalies: List[Dict] = []
     devices = arp_scan(anomalies=anomalies)
     known_list: List[Dict] = []
@@ -1345,6 +1513,21 @@ def scan_and_classify(known_macs: Dict[str, str]) -> Dict[str, List[Dict]]:
         mac = dev["mac"]
         is_new = mac not in known_macs
         entry = dict(dev)
+
+        # Smart Identity Continuity: MAC baru tapi hostname cocok dengan
+        # perangkat is_known=1 -> warisi status & alias tepercaya.
+        identity_match = None
+        if is_new and known_hosts:
+            identity_match = _match_known_identity(
+                dev.get("hostname", ""), "", known_hosts
+            )
+            if identity_match is None:
+                identity_match = _match_known_identity("", dev.get("alias", ""), known_hosts)
+        if identity_match:
+            is_new = False
+            entry["identity_match"] = identity_match
+            dev["identity_match"] = identity_match  # propagasi ke list "all"
+
         entry["is_new"] = is_new
         entry["status"] = "Perangkat Asing" if is_new else "Perangkat Dikenal"
         if is_new:
@@ -1352,6 +1535,10 @@ def scan_and_classify(known_macs: Dict[str, str]) -> Dict[str, List[Dict]]:
         else:
             known_list.append(entry)
 
+    logger.info(
+        "scan_and_classify: %d perangkat dalam %.2fs",
+        len(devices), _time.perf_counter() - _t0,
+    )
     return {
         "known": known_list,
         "unknown": unknown_list,

@@ -14,6 +14,7 @@ atau melalui run.py di root proyek.
 
 import asyncio
 import csv
+import hashlib
 import io
 import ipaddress
 import json
@@ -33,6 +34,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from agent import ai_analyst
 from agent import blocker as blocker_mod
 from agent import config
 from agent import diagnostics as diag
@@ -79,6 +81,10 @@ _latency_history: Dict[str, deque] = {
 # Status internet sebelumnya (untuk deteksi transisi putus/pulih)
 _prev_internet_status: str = "unknown"
 
+# Smart Lag Guard: streak latensi tinggi gateway/ISP (bertahan >150ms)
+_lag_streak: int = 0
+_lag_alerted: bool = False
+
 # Antrian event WebSocket
 _ws_event_queue: "asyncio.Queue" = None  # diinisialisasi di lifespan
 
@@ -108,6 +114,13 @@ DEFAULT_SETTINGS: Dict = {
     "daily_report_enabled": False,     # laporan ringkas harian via Telegram
     "gateway_mac_baseline": "",        # baseline MAC gateway (deteksi ARP spoofing)
     "monitoring_enabled": True,        # False = mode hemat daya (pause scan/diagnostik)
+    "dashboard_pin_hash": "",          # SHA-256 PIN dashboard (kosong = nonaktif)
+    # AI Analyst — multi-provider + dual-key failover
+    "ai_enabled": True,
+    "ai_primary_key": "",              # API key utama (opsional)
+    "ai_backup_key": "",               # API key cadangan (failover)
+    "ai_base_url": "",                 # override endpoint OpenAI-compatible
+    "ai_model": "",                    # override nama model
 }
 
 _settings: Dict = dict(DEFAULT_SETTINGS)
@@ -329,6 +342,30 @@ def _known_macs_from_db() -> Dict[str, str]:
         return {}
 
 
+def _known_identities_from_db() -> Dict[str, Dict]:
+    """Kamus identitas hostname/alias ternormalisasi -> info perangkat
+    is_known=1, untuk Smart Identity Continuity (HP rotasi MAC acak)."""
+    out: Dict[str, Dict] = {}
+    try:
+        with db_mod.db_session() as session:
+            rows = session.query(Device).filter(Device.is_known == 1).all()
+            for d in rows:
+                info = {
+                    "id": d.id,
+                    "mac": d.mac,
+                    "hostname": d.hostname or "",
+                    "alias": d.alias or "",
+                    "status": d.status or "Perangkat Dikenal",
+                }
+                for raw in (d.hostname or "", d.alias or ""):
+                    key = scanner.normalize_identity_name(raw)
+                    if key and key not in out:
+                        out[key] = info
+    except Exception as exc:
+        logger.debug("Gagal membaca identitas dikenal: %s", exc)
+    return out
+
+
 _local_identity_cache: Dict = {"ts": 0.0, "ip": "", "mac": ""}
 
 
@@ -342,6 +379,79 @@ def _local_identity() -> tuple:
         except Exception:
             pass
     return _local_identity_cache["ip"], _local_identity_cache["mac"]
+
+
+# ---------------------------------------------------------------------
+# Pelacakan durasi online harian (reset tengah malam WIB)
+# ---------------------------------------------------------------------
+def _wib_today() -> str:
+    """Tanggal hari ini menurut WIB (UTC+7) format YYYY-MM-DD."""
+    return (datetime.now(timezone.utc) + timedelta(hours=7)).strftime("%Y-%m-%d")
+
+
+def _update_online_durations(merged: List[Dict]) -> None:
+    """Akumulasi detik online per perangkat untuk hari ini (WIB).
+
+    Dipanggil setiap siklus scan. Online -> tambah delta sejak update
+    terakhir; semua perangkat -> perbarui penanda waktu agar periode
+    offline tidak ikut terhitung. Reset otomatis saat ganti hari WIB.
+    """
+    today = _wib_today()
+    now = datetime.now(timezone.utc)
+    online_macs = {
+        (d.get("mac") or "").upper() for d in merged if d.get("is_online")
+    }
+    try:
+        with db_mod.db_session() as session:
+            for row in session.query(Device).all():
+                is_online = (row.mac or "").upper() in online_macs
+                base = row.online_seconds or 0
+                upd = row.online_updated_at
+                if upd is not None:
+                    # SQLite menyimpan datetime naive UTC
+                    upd_aware = upd if upd.tzinfo else upd.replace(tzinfo=timezone.utc)
+                    delta = max(0.0, (now - upd_aware).total_seconds())
+                else:
+                    delta = 0.0
+                if row.online_date != today:
+                    base = 0
+                    row.online_date = today
+                if is_online:
+                    base += int(delta)
+                row.online_seconds = base
+                row.online_updated_at = now
+    except Exception as exc:
+        logger.debug("Gagal update durasi online: %s", exc)
+
+
+def _online_today_seconds(row: Dict, is_online: bool) -> int:
+    """Detik online hari ini (WIB) dari record DB + delta berjalan."""
+    if (row.get("online_date") or "") != _wib_today():
+        return 0
+    base = int(row.get("online_seconds") or 0)
+    if not is_online:
+        return base
+    upd_raw = row.get("online_updated_at") or ""
+    try:
+        upd = datetime.fromisoformat(upd_raw)
+        if upd.tzinfo is None:
+            upd = upd.replace(tzinfo=timezone.utc)
+        extra = max(0.0, (datetime.now(timezone.utc) - upd).total_seconds())
+        return base + int(extra)
+    except Exception:
+        return base
+
+
+def _format_duration(seconds: int) -> str:
+    """Format detik -> '2j 15m' / '45m' / '35d'."""
+    seconds = max(0, int(seconds or 0))
+    if seconds >= 3600:
+        h, rem = divmod(seconds, 3600)
+        m = rem // 60
+        return f"{h}j {m}m" if m else f"{h}j"
+    if seconds >= 60:
+        return f"{seconds // 60}m"
+    return f"{seconds}d"
 
 
 def _save_devices(devices: List[Dict], known_macs: Dict[str, str]) -> List[Dict]:
@@ -371,20 +481,25 @@ def _save_devices(devices: List[Dict], known_macs: Dict[str, str]) -> List[Dict]
                     existing.status = (
                         "Perangkat Utama (Server)" if is_local else "Perangkat Dikenal"
                     )
+                    existing.is_known = 1
                     existing.last_seen = datetime.now(timezone.utc)
                 else:
+                    identity = dev.get("identity_match") or {}
                     if is_local:
                         status = "Perangkat Utama (Server)"
-                    elif is_gateway:
-                        status = "Perangkat Dikenal"  # Gateway = infrastruktur tepercaya
+                    elif is_gateway or identity:
+                        # Gateway & kecocokan identitas (Smart Identity) tepercaya
+                        status = "Perangkat Dikenal"
                     else:
                         status = "Perangkat Asing"
                     row = Device(
                         mac=mac,
                         ip=dev["ip"],
-                        hostname=dev.get("hostname", ""),
+                        hostname=dev.get("hostname", "") or identity.get("hostname", ""),
                         vendor=dev.get("vendor", ""),
                         status=status,
+                        alias=identity.get("alias", ""),
+                        is_known=0 if status == "Perangkat Asing" else 1,
                         first_seen=datetime.now(timezone.utc),
                         last_seen=datetime.now(timezone.utc),
                     )
@@ -579,6 +694,19 @@ def auto_cleanup_db() -> Dict:
             stats["ping_pruned"], stats["events_pruned"],
             stats["alerts_pruned"], stats["vacuumed"],
         )
+        # Notifikasi Telegram saat maintenance otomatis memangkas data
+        try:
+            if _notifier and _notifier.enabled:
+                _notifier.send_text(
+                    "🧹 <b>Maintenance Database Otomatis</b>\n\n"
+                    f"• Ping log dihapus: <b>{stats['ping_pruned']}</b>\n"
+                    f"• Event join/leave dihapus: <b>{stats['events_pruned']}</b>\n"
+                    f"• Alert lama dihapus: <b>{stats['alerts_pruned']}</b>\n"
+                    f"• Database: <b>{stats['db_size_mb']} MB</b>"
+                    + (" (VACUUM)" if stats["vacuumed"] else "")
+                )
+        except Exception as exc:
+            logger.debug("Notifikasi cleanup TG gagal: %s", exc)
     return stats
 
 
@@ -874,11 +1002,29 @@ def _handle_scan_anomalies(
         _save_settings()
 
 
+# Anti-spam lonjakan latency: mac -> timestamp alert terakhir
+_spike_alert_ts: Dict[str, float] = {}
+_SPIKE_COOLDOWN = 600.0  # detik
+
+
 def _measure_device_latencies(devices: List[Dict]) -> None:
-    """Ukur latency live tiap perangkat online (hybrid TCP/ICMP, paralel)."""
+    """Ukur latency live tiap perangkat online (hybrid TCP/ICMP, paralel).
+
+    Smart Lag Guard: bila latency melonjak >150 ms dari baseline <120 ms,
+    catat advisory keamanan (dedupe 10 menit per perangkat).
+    """
     targets = [d for d in devices if d.get("is_online") and d.get("ip")]
     if not targets:
         return
+
+    # Latency siklus sebelumnya (cache masih berisi data lama saat ini)
+    with _state_lock:
+        prev_lat = {
+            (d.get("mac") or "").upper(): d.get("latency_ms")
+            for d in _devices_cache
+        }
+    spikes: List[str] = []
+    now_ts = time.time()
 
     def _ping_one(d):
         try:
@@ -890,6 +1036,15 @@ def _measure_device_latencies(devices: List[Dict]) -> None:
     with ThreadPoolExecutor(max_workers=workers) as pool:
         for d, result in pool.map(_ping_one, targets):
             lat = (result or {}).get("latency_ms")
+            mac_key = (d.get("mac") or "").upper()
+            prev = prev_lat.get(mac_key)
+            if lat is not None and lat > 150 and (prev is None or prev < 120):
+                if now_ts - _spike_alert_ts.get(mac_key, 0) > _SPIKE_COOLDOWN:
+                    _spike_alert_ts[mac_key] = now_ts
+                    spikes.append(
+                        f"{d.get('ip')} ({d.get('alias') or d.get('hostname') or 'Perangkat'}) "
+                        f"{prev if prev is not None else '--'} -> {round(lat)} ms"
+                    )
             if lat is not None:
                 d["latency_ms"] = round(lat)
                 d["quality"] = _quality_label(d["latency_ms"])
@@ -910,6 +1065,17 @@ def _measure_device_latencies(devices: List[Dict]) -> None:
                 )
             except Exception:
                 d["os_hint"] = ""
+
+    # Kirim advisory lonjakan latency (maks 3 perangkat per alert)
+    if spikes:
+        shown = "; ".join(spikes[:3])
+        _emit_security_alert(
+            "Lonjakan Latensi Perangkat Terdeteksi",
+            f"Latency melonjak >150 ms: {shown}. "
+            "Kemungkinan interferensi WiFi atau perangkat sibuk.",
+            severity="warning",
+            extra={"anomaly": "latency_spike", "devices": spikes[:5]},
+        )
 
 
 def _notify_new_devices(new_devices: List[Dict]) -> None:
@@ -946,9 +1112,11 @@ def _notify_new_devices(new_devices: List[Dict]) -> None:
 def _perform_scan() -> List[Dict]:
     """Jalankan satu siklus scan ARP + simpan hasil (blocking, untuk thread)."""
     known_macs = _known_macs_from_db()
-    result = scanner.scan_and_classify(known_macs)
+    known_hosts = _known_identities_from_db()
+    result = scanner.scan_and_classify(known_macs, known_hosts)
     new_devices = _save_devices(result.get("all", []), known_macs)
     merged = _merged_devices(result.get("all", []))
+    _update_online_durations(merged)
     _measure_device_latencies(merged)
     with _state_lock:
         global _devices_cache
@@ -979,8 +1147,9 @@ async def scan_loop() -> None:
 
             # Jalankan scan di thread terpisah (blocking I/O)
             known_macs = await loop.run_in_executor(None, _known_macs_from_db)
+            known_hosts = await loop.run_in_executor(None, _known_identities_from_db)
             result = await loop.run_in_executor(
-                None, scanner.scan_and_classify, known_macs
+                None, scanner.scan_and_classify, known_macs, known_hosts
             )
 
             all_devices = result.get("all", [])
@@ -990,6 +1159,7 @@ async def scan_loop() -> None:
 
             # Bangun daftar device final untuk cache (gabung DB + hasil scan)
             merged = await loop.run_in_executor(None, _merged_devices, all_devices)
+            await loop.run_in_executor(None, _update_online_durations, merged)
             await loop.run_in_executor(None, _measure_device_latencies, merged)
             with _state_lock:
                 global _devices_cache
@@ -1043,17 +1213,20 @@ def _merged_devices(scanned: List[Dict]) -> List[Dict]:
                 "is_online": True,
                 "device_type": (row or {}).get("device_type") or dev.get("device_type", "other"),
                 "is_private_mac": dev.get("is_private_mac", False),
+                "is_known": bool((row or {}).get("is_known", True)),
                 "is_blocked": bool((row or {}).get("is_blocked")),
                 "os_hint": dev.get("os_hint", ""),
                 "open_ports": dev.get("open_ports", []),
             }
         )
+        entry["online_today_seconds"] = _online_today_seconds(entry, True)
         merged[mac] = entry
     # Sertakan perangkat DB yang tidak muncul di scan terakhir (offline)
     for mac, row in db_map.items():
         if mac not in merged:
             row = dict(row)
             row["is_online"] = False
+            row["online_today_seconds"] = _online_today_seconds(row, False)
             merged[mac] = row
     return sorted(merged.values(), key=lambda d: d.get("ip", ""))
 
@@ -1061,7 +1234,7 @@ def _merged_devices(scanned: List[Dict]) -> List[Dict]:
 async def diagnostics_loop() -> None:
     """Loop ping diagnostik berkala."""
     loop = asyncio.get_event_loop()
-    global _prev_internet_status
+    global _prev_internet_status, _lag_streak, _lag_alerted
 
     while True:
         try:
@@ -1096,6 +1269,29 @@ async def diagnostics_loop() -> None:
                 elif current_status == "ok" and _prev_internet_status == "critical":
                     _notifier.alert_internet_restored()
             _prev_internet_status = current_status
+
+            # Smart Lag Guard: latensi gateway/ISP >150ms bertahan
+            # >=2 siklus -> advisory keamanan (sekali per episode)
+            lat_vals = [
+                t.get("latency_ms") for t in result.get("targets", {}).values()
+                if t.get("reachable") and t.get("latency_ms") is not None
+            ]
+            peak = max(lat_vals) if lat_vals else 0
+            if peak > 150:
+                _lag_streak += 1
+            else:
+                _lag_streak = 0
+                _lag_alerted = False
+            if _lag_streak >= 2 and not _lag_alerted:
+                _lag_alerted = True
+                _emit_security_alert(
+                    "Lonjakan Latensi Internet Terdeteksi",
+                    f"Latency gateway/ISP {peak:.0f} ms bertahan tinggi "
+                    "selama beberapa siklus pengukuran. Kemungkinan "
+                    "kemacetan jalur atau interferensi ISP.",
+                    severity="warning",
+                    extra={"anomaly": "isp_latency_spike", "peak_ms": peak},
+                )
 
             _push_ws_event(_snapshot_state())
         except asyncio.CancelledError:
@@ -1191,9 +1387,11 @@ def _tg_devices_text() -> str:
         icon = "⚠️" if is_asing else ("🟢" if d.get("is_online") else "⚫")
         name = d.get("alias") or d.get("hostname") or _TYPE_LABELS.get(d.get("device_type"), "Perangkat")
         dtype = _TYPE_LABELS.get(d.get("device_type"), "Perangkat")
+        dur = _format_duration(d.get("online_today_seconds") or 0)
+        dur_txt = f"\n   ⏱️ Aktif hari ini: <b>{dur}</b>" if dur not in ("0d", "") else ""
         lines.append(
             f"{icon} <b>{name}</b>\n"
-            f"   <code>{d.get('ip','')}</code> | {dtype}\n"
+            f"   <code>{d.get('ip','')}</code> | {dtype}{dur_txt}\n"
             f"   Vendor: {d.get('vendor','-')} | Status: {'Asing' if is_asing else 'Dikenal'}"
         )
     if len(devices) > 30:
@@ -1522,7 +1720,17 @@ async def lifespan(app: FastAPI):
         on_shutdown=_tg_shutdown_text,
         on_block=_tg_block_text,
         on_unblock=_tg_unblock_text,
+        on_top=_tg_top_text,
+        on_audit=_tg_audit_text,
+        on_trust=_tg_trust_text,
+        on_alias=_tg_alias_text,
+        on_wake=_tg_wake_text,
+        on_cleanup=_tg_cleanup_text,
+        on_doctor=_tg_doctor_text,
+        on_ai=_tg_ai_text,
     )
+    # Snapshot settings untuk AI Analyst (failover & provider detect)
+    _notifier.ai_settings = _settings
     # Terapkan kredensial dari file .env (fallback) lalu file settings
     _notifier.apply_settings(
         token=config.TELEGRAM_BOT_TOKEN or _settings.get("telegram_token", ""),
@@ -1743,6 +1951,7 @@ async def api_update_device(device_id: int, patch: DevicePatch):
                 dev.alias = patch.alias.strip()[:255]
             if patch.mark_known:
                 dev.status = "Perangkat Dikenal"
+                dev.is_known = 1
             if patch.device_type is not None:
                 dev.device_type = (
                     patch.device_type.strip().lower()
@@ -1834,6 +2043,13 @@ async def api_get_settings():
         "mikrotik_configured": router_control.mikrotik_configured(_settings),
         "daily_report_enabled": _settings.get("daily_report_enabled", False),
         "monitoring_enabled": _settings.get("monitoring_enabled", True),
+        "pin_enabled": bool(_settings.get("dashboard_pin_hash")),
+        "ai_enabled": _settings.get("ai_enabled", True),
+        "ai_primary_key": _settings.get("ai_primary_key", ""),
+        "ai_backup_key": _settings.get("ai_backup_key", ""),
+        "ai_base_url": _settings.get("ai_base_url", ""),
+        "ai_model": _settings.get("ai_model", ""),
+        "ai_status": ai_analyst.provider_status(_settings),
     }
 
 
@@ -1879,6 +2095,97 @@ async def api_test_telegram():
         return {"ok": False, "message": "Layanan notifikasi belum siap."}
     ok, message = await loop.run_in_executor(None, _notifier.test_message)
     return {"ok": ok, "message": message}
+
+
+# ---------------------------------------------------------------------
+# AI Analyst — Settings, Ask, Commander & System Doctor (v13)
+# ---------------------------------------------------------------------
+class AISetting(BaseModel):
+    enabled: Optional[bool] = None
+    primary_key: Optional[str] = None
+    backup_key: Optional[str] = None
+    base_url: Optional[str] = None
+    model: Optional[str] = None
+
+
+@app.post("/api/settings/ai")
+async def api_set_ai(payload: AISetting):
+    """Simpan konfigurasi AI Provider (primary/backup key + override)."""
+    def _apply():
+        if payload.enabled is not None:
+            _settings["ai_enabled"] = bool(payload.enabled)
+        if payload.primary_key is not None:
+            _settings["ai_primary_key"] = payload.primary_key.strip()
+        if payload.backup_key is not None:
+            _settings["ai_backup_key"] = payload.backup_key.strip()
+        if payload.base_url is not None:
+            _settings["ai_base_url"] = payload.base_url.strip().rstrip("/")
+        if payload.model is not None:
+            _settings["ai_model"] = payload.model.strip()
+        _save_settings()
+
+    loop = asyncio.get_event_loop()
+    await loop.run_in_executor(None, _apply)
+    return {"ok": True, "ai_status": ai_analyst.provider_status(_settings)}
+
+
+@app.get("/api/ai/status")
+async def api_ai_status():
+    """Status konfigurasi AI provider (auto-detect prefiks key)."""
+    return ai_analyst.provider_status(_settings)
+
+
+class AIAsk(BaseModel):
+    prompt: str
+    context: str = ""
+    kind: str = "general"
+
+
+@app.post("/api/ai/ask")
+async def api_ai_ask(payload: AIAsk):
+    """Tanya AI Analyst bebas (natural language)."""
+    loop = asyncio.get_event_loop()
+
+    def _do():
+        if not _settings.get("ai_enabled", True):
+            return {"ok": False, "error": "AI sedang nonaktif di pengaturan."}
+        result = ai_analyst.analyze(
+            _settings, payload.prompt, context=payload.context,
+            kind=payload.kind or "general",
+        )
+        return {
+            "ok": result.get("ok", False),
+            "text": ai_analyst.format_ai_response(result),
+            "raw": result,
+        }
+
+    try:
+        return await loop.run_in_executor(None, _do)
+    except Exception as exc:
+        logger.error("AI ask gagal: %s", exc)
+        return {"ok": False, "error": str(exc)}
+
+
+class AICommand(BaseModel):
+    instruction: str
+
+
+@app.post("/api/ai/command")
+async def api_ai_command(payload: AICommand):
+    """AI Commander dashboard — perintah terstruktur (scan/trust/block/dll)."""
+    loop = asyncio.get_event_loop()
+    text = await loop.run_in_executor(
+        None, _ai_commander_text, payload.instruction or ""
+    )
+    return {"ok": True, "response": text}
+
+
+@app.post("/api/system/doctor")
+async def api_system_doctor():
+    """Jalankan AI System Doctor + auto cleanup DB."""
+    loop = asyncio.get_event_loop()
+    text = await loop.run_in_executor(None, _system_doctor_text)
+    return {"ok": True, "report": text}
 
 
 # ---------------------------------------------------------------------
@@ -2069,6 +2376,17 @@ def _block_device_core(ip: str, mac: str, device_id: int = 0) -> Dict:
     gw = scanner.detect_gateway() or ""
     arp_res = blocker_mod.blocker.block(ip, mac or "", gw)
     if arp_res.get("ok"):
+        # Verifikasi pasca-blok 2 detik: worker ARP harus tetap aktif
+        time.sleep(2)
+        if not blocker_mod.blocker.is_blocked(ip, mac or ""):
+            return {
+                "ok": False,
+                "mode": "arp",
+                "error": (
+                    f"Isolasi ARP untuk {ip} gagal terverifikasi — "
+                    "kemungkinan Scapy/Npcap tidak tersedia."
+                ),
+            }
         if device_id:
             _set_blocked_flag(device_id, True)
         return {**arp_res, "mode": "arp"}
@@ -2124,6 +2442,355 @@ def _unblock_device_core(ip: str, mac: str = "", device_id: int = 0) -> Dict:
         "mode": "mixed",
         "message": " ".join(m for m in messages if m) or f"Blokir untuk {ip} dibuka.",
     }
+
+
+# ---------------------------------------------------------------------
+# Callback Telegram tambahan v13 (/top /audit /trust /alias /wake /cleanup)
+# ---------------------------------------------------------------------
+def _find_device(ip: str = "", mac: str = "") -> Optional[Dict]:
+    """Cari perangkat di cache berdasarkan IP atau MAC."""
+    with _state_lock:
+        devices = list(_devices_cache)
+    for d in devices:
+        if ip and d.get("ip") == ip:
+            return d
+        if mac and (d.get("mac") or "").upper() == mac.upper():
+            return d
+    return None
+
+
+def _tg_top_text() -> str:
+    """Ringkasan peta topologi untuk /top."""
+    with _state_lock:
+        devices = list(_devices_cache)
+        diag_data = dict(_diagnostics_cache)
+    gw = diag_data.get("gateway_ip") or scanner.detect_gateway() or "-"
+    online = [d for d in devices if d.get("is_online")]
+    clients = [d for d in online if d.get("ip") != gw]
+    lines = [
+        "🗺️ <b>Peta Topologi Jaringan</b>\n",
+        f"🌐 Internet (ISP)",
+        f"   └─ 🛣️ Router/Gateway: <code>{gw}</code>",
+        f"      └─ {len(clients)} perangkat aktif",
+    ]
+    for d in clients[:15]:
+        name = d.get("alias") or d.get("hostname") or _TYPE_LABELS.get(d.get("device_type"), "Perangkat")
+        icon = "🟢" if d.get("is_online") else "⚫"
+        lines.append(f"         {icon} {name} — <code>{d.get('ip','')}</code>")
+    if len(clients) > 15:
+        lines.append(f"         ... +{len(clients) - 15} perangkat lainnya")
+    return "\n".join(lines)
+
+
+def _tg_audit_text(ip: str) -> str:
+    """Audit port keamanan perangkat via /audit <ip>."""
+    ip = (ip or "").strip()
+    try:
+        ipaddress.ip_address(ip)
+    except ValueError:
+        return "Format IP tidak valid. Contoh: /audit 192.168.18.50"
+    dev = _find_device(ip=ip)
+    name = (dev or {}).get("alias") or (dev or {}).get("hostname") or ip
+    try:
+        result = scanner.audit_device_ports(ip)
+    except Exception as exc:
+        return f"❌ Audit {ip} gagal: {exc}"
+    if not result.get("ok"):
+        return f"❌ Audit {ip} gagal: {result.get('error', 'tidak diketahui')}"
+    ports = ", ".join(str(p["port"]) for p in result.get("open_ports", [])) or "tidak ada"
+    return (
+        f"🔍 <b>Hasil Audit Keamanan — {name}</b>\n\n"
+        f"• Target: <code>{ip}</code>\n"
+        f"• Rating: <b>{result.get('rating','-')}</b>\n"
+        f"• Port terbuka: {ports}\n"
+        f"• Saran: {result.get('advice','-')}"
+    )
+
+
+def _tg_trust_text(arg: str) -> str:
+    """Tandai perangkat dikenal via /trust <ip|mac>."""
+    arg = (arg or "").strip()
+    dev = _find_device(ip=arg, mac=arg)
+    if not dev:
+        return f"Perangkat <code>{arg}</code> tidak ditemukan di jaringan."
+    ip, mac = dev.get("ip", ""), dev.get("mac", "")
+    try:
+        with db_mod.db_session() as session:
+            row = session.query(Device).filter(Device.mac == mac.upper()).first()
+            if row:
+                row.status = "Perangkat Dikenal"
+                row.is_known = 1
+        # Sinkronkan cache
+        with _state_lock:
+            for d in _devices_cache:
+                if (d.get("mac") or "").upper() == mac.upper():
+                    d["status"] = "Perangkat Dikenal"
+                    d["is_new"] = False
+        _push_ws_event(_snapshot_state())
+    except Exception as exc:
+        return f"❌ Gagal menandai perangkat: {exc}"
+    return (
+        f"✅ <b>{ip}</b> ({dev.get('hostname') or mac}) ditandai <b>Dikenal</b>.\n\n"
+        "Perangkat tidak akan lagi dianggap asing."
+    )
+
+
+def _tg_alias_text(arg: str) -> str:
+    """Beri nama alias perangkat via /alias <ip> <nama...>."""
+    parts = (arg or "").strip().split(None, 1)
+    if len(parts) < 2:
+        return "Format: /alias <ip> <nama>\nContoh: /alias 192.168.18.50 HP Andi"
+    ip, name = parts[0], parts[1].strip()[:100]
+    dev = _find_device(ip=ip)
+    if not dev:
+        return f"Perangkat <code>{ip}</code> tidak ditemukan."
+    try:
+        with db_mod.db_session() as session:
+            row = session.query(Device).filter(Device.mac == (dev.get("mac") or "").upper()).first()
+            if row:
+                row.alias = name
+        with _state_lock:
+            for d in _devices_cache:
+                if d.get("ip") == ip:
+                    d["alias"] = name
+        _push_ws_event(_snapshot_state())
+    except Exception as exc:
+        return f"❌ Gagal menyimpan alias: {exc}"
+    return f"🏷️ Alias untuk <code>{ip}</code> disimpan: <b>{name}</b>"
+
+
+def _tg_wake_text(ip: str) -> str:
+    """Bangunkan perangkat via WoL /wake <ip>."""
+    ip = (ip or "").strip()
+    dev = _find_device(ip=ip)
+    if not dev:
+        return f"Perangkat <code>{ip}</code> tidak ditemukan."
+    mac = dev.get("mac") or ""
+    ok, message = wol.send_wol(mac)
+    return (
+        f"🌙 <b>Wake-on-LAN ke {ip}</b>\n\n{message}"
+        if ok else f"❌ WoL gagal untuk {ip}: {message}"
+    )
+
+
+def _tg_cleanup_text() -> str:
+    """Jalankan pembersihan DB manual via /cleanup."""
+    stats = auto_cleanup_db()
+    total = stats.get("ping_pruned", 0) + stats.get("events_pruned", 0) + stats.get("alerts_pruned", 0)
+    return (
+        "🧹 <b>Hasil Pembersihan Database</b>\n\n"
+        f"• Ping log dihapus: <b>{stats.get('ping_pruned',0)}</b>\n"
+        f"• Event join/leave dihapus: <b>{stats.get('events_pruned',0)}</b>\n"
+        f"• Alert lama dihapus: <b>{stats.get('alerts_pruned',0)}</b>\n"
+        f"• Total baris: <b>{total}</b>\n"
+        f"• Ukuran DB: <b>{stats.get('db_size_mb',0)} MB</b>"
+        + (" (VACUUM ✓)" if stats.get("vacuumed") else "")
+    )
+
+
+# ---------------------------------------------------------------------
+# AI System Doctor & AI Commander (v13)
+# ---------------------------------------------------------------------
+def _system_doctor_text() -> str:
+    """Audit menyeluruh subsistem + saran upgrade (untuk /doctor & dashboard)."""
+    ai_status = ai_analyst.provider_status(_settings)
+    lines = ["🩺 <b>AI System Doctor — Laporan Audit</b>\n"]
+
+    # 1. AI Provider
+    if ai_status["configured"]:
+        p = ai_status.get("primary") or {}
+        b = ai_status.get("backup") or {}
+        lines.append(
+            "• <b>AI Provider:</b> AKTIF — "
+            f"Primary <code>{p.get('provider','-')}</code> ({p.get('model','-')}) "
+            f"key {p.get('label','-')} | Backup "
+            f"<code>{(b or {}).get('provider','-')}</code> "
+            f"key {(b or {}).get('label','-')}"
+        )
+        if ai_status.get("custom_base_url"):
+            lines.append(f"• Endpoint kustom: <code>{ai_status['custom_base_url']}</code>")
+    else:
+        lines.append(
+            "• <b>AI Provider:</b> BELUM dikonfigurasi — tambahkan API key "
+            "di Pengaturan > AI Provider (OpenRouter/Gemini/Groq/Cerebras/OpenAI)."
+        )
+
+    # 2. Database & cleanup
+    stats = auto_cleanup_db()
+    lines.append(
+        f"• <b>Database:</b> {stats.get('db_size_mb', 0)} MB "
+        f"(pruned: {stats.get('ping_pruned',0)} ping, "
+        f"{stats.get('events_pruned',0)} events, "
+        f"{stats.get('alerts_pruned',0)} alerts)"
+        + (" — VACUUM ✓" if stats.get("vacuumed") else "")
+    )
+
+    # 3. Scanner
+    with _state_lock:
+        dev_count = len(_devices_cache)
+        online = sum(1 for d in _devices_cache if d.get("is_online"))
+    lines.append(
+        f"• <b>Scanner:</b> {dev_count} perangkat tercatat ({online} online), "
+        f"interval {int(_settings.get('scan_interval', config.SCAN_INTERVAL))}s."
+    )
+
+    # 4. Blocker hybrid
+    arp_ok = blocker_mod.blocker.arp_available()
+    mt_ok = router_control.mikrotik_configured(_settings)
+    lines.append(
+        "• <b>Blocker:</b> "
+        + ("Isolasi ARP siap ✓" if arp_ok else "Isolasi ARP butuh Admin+Npcap")
+        + (" | MikroTik API terkonfigurasi ✓" if mt_ok else " | MikroTik belum diset")
+    )
+
+    # 5. Telegram
+    tg_on = bool(_settings.get("telegram_enabled")) and bool(
+        _settings.get("telegram_token") and _settings.get("telegram_chat_id")
+    )
+    lines.append(f"• <b>Telegram:</b> {'AKTIF' if tg_on else 'nonaktif'}")
+
+    # 6. Saran upgrade
+    suggestions = []
+    if not ai_status["configured"]:
+        suggestions.append("Aktifkan AI Provider untuk insight otomatis pada alert.")
+    if not mt_ok:
+        suggestions.append("Konfigurasi MikroTik API untuk blokir berbasis router (MAC+IP).")
+    if not arp_ok:
+        suggestions.append("Jalankan sebagai Administrator + install Npcap untuk Isolasi ARP.")
+    if not tg_on:
+        suggestions.append("Aktifkan notifikasi Telegram untuk alert keamanan real-time.")
+    if not _settings.get("dashboard_pin_hash"):
+        suggestions.append("Pertimbangkan PIN dashboard untuk proteksi akses lokal.")
+    if not suggestions:
+        suggestions.append("Semua subsistem optimal — pertahankan monitoring berkala.")
+    lines.append("\n💡 <b>Saran Upgrade:</b>")
+    for s in suggestions[:5]:
+        lines.append(f"• {s}")
+
+    return "\n".join(lines)
+
+
+_FORCE_WORDS = ("paksa", "force", "tetap", "yakin", "paksa blokir", "blokir saja")
+
+
+def _ai_commander_text(instruction: str) -> str:
+    """AI Commander: eksekusi perintah bahasa natural terstruktur.
+
+    Perintah: scan_network, trust_device, rename_device, block_device,
+    unblock_device, audit_device, cleanup_cache, run_speedtest,
+    wake_device, system_doctor.
+    Perangkat is_known=1 TIDAK diblokir kecuali perintah eksplisit
+    memuat kata paksa (mis. 'block_device 1.2.3.4 paksa').
+    """
+    raw = (instruction or "").strip()
+    if not raw:
+        return (
+            "Format: /ai <perintah>\n"
+            "Contoh: /ai audit_device 192.168.18.50 atau /ai scan_network"
+        )
+
+    parts = raw.split()
+    cmd = parts[0].lower().replace("-", "_")
+    args = parts[1:]
+    instr_l = raw.lower()
+
+    try:
+        if cmd in ("scan_network", "scan", "scannetwork"):
+            return _tg_scan_text()
+
+        if cmd in ("system_doctor", "doctor", "systemdoctor"):
+            return _system_doctor_text()
+
+        if cmd in ("cleanup_cache", "cleanup", "clean_cache"):
+            return _tg_cleanup_text()
+
+        if cmd in ("run_speedtest", "speedtest", "speed_test"):
+            return _tg_speedtest_text()
+
+        if cmd in ("audit_device", "audit", "auditdevice") and args:
+            return _tg_audit_text(args[0])
+
+        if cmd in ("trust_device", "trust", "trustdevice") and args:
+            return _tg_trust_text(" ".join(args))
+
+        if cmd in ("rename_device", "rename", "alias", "rename_device") and len(args) >= 2:
+            return _tg_alias_text(" ".join(args))
+
+        if cmd in ("wake_device", "wake", "waked_device", "wakedevice") and args:
+            return _tg_wake_text(args[0])
+
+        if cmd in ("block_device", "block", "blockdevice") and args:
+            target = args[0]
+            dev = _find_device(ip=target, mac=target)
+            forced = any(w in instr_l for w in _FORCE_WORDS)
+            if dev and dev.get("is_known") and not forced:
+                return (
+                    f"Perangkat <code>{target}</code> berstatus <b>Dikenal</b> "
+                    "(is_known=1) sehingga tidak diblokir otomatis.\n"
+                    "Ulangi dengan perintah eksplisit paksa, mis: "
+                    f"/ai block_device {target} paksa"
+                )
+            result = _block_device_core(target, (dev or {}).get("mac", ""))
+            if result.get("ok"):
+                return (
+                    f"Perangkat <code>{target}</code> diblokir "
+                    f"(mode {result.get('mode','-')}).\n{result.get('message','')}"
+                )
+            return f"Gagal memblokir {target}: {result.get('error') or result.get('message','-')}"
+
+        if cmd in ("unblock_device", "unblock", "unblockdevice") and args:
+            target = args[0]
+            dev = _find_device(ip=target, mac=target)
+            result = _unblock_device_core(target, (dev or {}).get("mac", ""))
+            if result.get("ok"):
+                return (
+                    f"Blokir untuk <code>{target}</code> dibuka.\n"
+                    f"{result.get('message','')}"
+                )
+            return f"Gagal membuka blokir {target}: {result.get('error') or result.get('message','-')}"
+
+        # Perintah tidak dikenal -> teruskan ke AI Analyst natural language
+        return _tg_ai_ask_text(raw)
+
+    except Exception as exc:
+        logger.error("AI Commander gagal: %s", exc)
+        return f"Perintah gagal dieksekusi: {exc}"
+
+
+def _tg_ai_ask_text(instruction: str) -> str:
+    """Tanya AI Analyst bebas (natural language) dengan konteks jaringan."""
+    try:
+        with _state_lock:
+            devices = list(_devices_cache)
+            diag_data = dict(_diagnostics_cache)
+        online = sum(1 for d in devices if d.get("is_online"))
+        unknown = sum(1 for d in devices if d.get("status") == "Perangkat Asing")
+        context = (
+            f"Kondisi jaringan saat ini: {online} perangkat online dari "
+            f"{len(devices)} tercatat, {unknown} perangkat asing, "
+            f"diagnosis: {diag_data.get('root_cause','-')}."
+        )
+        if _notifier:
+            return _notifier.ai_insight(instruction, context=context, kind="commander")
+        result = ai_analyst.analyze(_settings, instruction, context=context, kind="commander")
+        return ai_analyst.format_ai_response(result)
+    except Exception as exc:
+        logger.error("AI ask gagal: %s", exc)
+        return f"Analisis AI gagal: {exc}"
+
+
+def _tg_doctor_text() -> str:
+    """Callback /doctor — jalankan AI System Doctor."""
+    try:
+        return _system_doctor_text()
+    except Exception as exc:
+        logger.error("System doctor gagal: %s", exc)
+        return f"AI System Doctor gagal: {exc}"
+
+
+def _tg_ai_text(arg: str) -> str:
+    """Callback /ai — AI Commander."""
+    return _ai_commander_text(arg or "")
 
 
 @app.post("/api/devices/{device_id}/block")
@@ -2193,6 +2860,117 @@ async def api_set_monitor(payload: MonitorSetting):
     _save_settings()
     _push_ws_event(_snapshot_state())
     return {"ok": True, "monitoring_enabled": _settings["monitoring_enabled"]}
+
+
+# ---------------------------------------------------------------------
+# PIN Lock Dashboard (opsional)
+# ---------------------------------------------------------------------
+class PinSetting(BaseModel):
+    pin: str = ""
+
+
+def _hash_pin(pin: str) -> str:
+    return hashlib.sha256(pin.strip().encode("utf-8")).hexdigest()
+
+
+@app.post("/api/settings/pin")
+async def api_set_pin(payload: PinSetting):
+    """Atur/hapus PIN dashboard. Kosong = nonaktifkan lock."""
+    pin = payload.pin.strip()
+    if pin and not (pin.isdigit() and 4 <= len(pin) <= 6):
+        return {"ok": False, "error": "PIN harus 4-6 digit angka."}
+    _settings["dashboard_pin_hash"] = _hash_pin(pin) if pin else ""
+    _save_settings()
+    return {"ok": True, "pin_enabled": bool(_settings["dashboard_pin_hash"])}
+
+
+@app.post("/api/settings/pin/verify")
+async def api_verify_pin(payload: PinSetting):
+    """Verifikasi PIN untuk membuka lock screen dashboard."""
+    expected = _settings.get("dashboard_pin_hash") or ""
+    if not expected:
+        return {"ok": True}
+    if _hash_pin(payload.pin) == expected:
+        return {"ok": True}
+    return {"ok": False, "error": "PIN salah. Coba lagi."}
+
+
+# ---------------------------------------------------------------------
+# Backup / Restore profil perangkat (JSON)
+# ---------------------------------------------------------------------
+@app.get("/api/backup")
+async def api_backup_devices():
+    """Ekspor profil perangkat tepercaya ke JSON (tanpa token rahasia)."""
+    loop = asyncio.get_event_loop()
+
+    def _do_backup():
+        with db_mod.db_session() as session:
+            rows = session.query(Device).order_by(Device.ip).all()
+            return {
+                "app": "netguard-monitor",
+                "version": "13.0",
+                "exported_at": datetime.now(timezone.utc).isoformat(),
+                "devices": [
+                    {
+                        "mac": d.mac,
+                        "ip": d.ip,
+                        "hostname": d.hostname or "",
+                        "alias": d.alias or "",
+                        "vendor": d.vendor or "",
+                        "device_type": d.device_type or "",
+                        "status": d.status or "",
+                    }
+                    for d in rows
+                ],
+            }
+
+    data = await loop.run_in_executor(None, _do_backup)
+    return Response(
+        content=json.dumps(data, indent=2, ensure_ascii=False).encode("utf-8"),
+        media_type="application/json; charset=utf-8",
+        headers={"Content-Disposition": "attachment; filename=netguard_backup.json"},
+    )
+
+
+class BackupRestore(BaseModel):
+    devices: List[Dict] = []
+
+
+@app.post("/api/backup/restore")
+async def api_restore_devices(payload: BackupRestore):
+    """Impor profil perangkat dari file backup JSON (merge by MAC)."""
+    loop = asyncio.get_event_loop()
+
+    def _do_restore():
+        restored = 0
+        with db_mod.db_session() as session:
+            for item in payload.devices[:500]:
+                mac = str(item.get("mac") or "").upper().strip()
+                if not mac or mac == "00:00:00:00:00:00":
+                    continue
+                row = session.query(Device).filter(Device.mac == mac).first()
+                if row is None:
+                    row = Device(
+                        mac=mac,
+                        ip=str(item.get("ip") or "0.0.0.0"),
+                        first_seen=datetime.now(timezone.utc),
+                        last_seen=datetime.now(timezone.utc),
+                    )
+                    session.add(row)
+                for field in ("hostname", "alias", "vendor", "device_type", "status"):
+                    val = str(item.get(field) or "").strip()
+                    if val:
+                        setattr(row, field, val[:255])
+                restored += 1
+        return restored
+
+    try:
+        count = await loop.run_in_executor(None, _do_restore)
+        _push_ws_event(_snapshot_state())
+        return {"ok": True, "restored": count}
+    except Exception as exc:
+        logger.error("Restore backup gagal: %s", exc)
+        return {"ok": False, "error": str(exc)}
 
 
 # ---------------------------------------------------------------------

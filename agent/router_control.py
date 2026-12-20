@@ -228,8 +228,47 @@ def test_connection(settings: dict) -> dict:
         return {"ok": False, "message": f"Error: {exc}"}
 
 
+def _find_block_rules(client: RouterOSClient, ip: str, mac: str = "") -> List[str]:
+    """Kumpulkan .id semua rule firewall 'NetGuard Block' untuk ip/mac.
+
+    Pencocokan longgar berdasarkan komentar menjamin SEMUA rule yang
+    cocok dihapus saat unblock (termasuk varian lama tanpa MAC).
+    """
+    rule_ids: List[str] = []
+    for comment in (
+        f"NetGuard Block {ip}" + (f" ({mac})" if mac else ""),
+        f"NetGuard Block {ip}",
+    ):
+        ok, replies, _ = client.run(["/ip/firewall/filter/print", f"?comment={comment}"])
+        if not ok:
+            continue
+        for r in replies:
+            rid = next((w.split("=", 1)[1] for w in r if w.startswith("=.id=")), "")
+            if rid and rid not in rule_ids:
+                rule_ids.append(rid)
+    return rule_ids
+
+
+def _verify_block_rule(client: RouterOSClient, ip: str, mac: str = "",
+                       wait: float = 2.0) -> bool:
+    """Verifikasi pasca-blok: pastikan rule firewall benar-benar aktif.
+
+    Poll selama `wait` detik (interval 0.5s) — RouterOS kadang butuh
+    sesaat untuk mengaktifkan rule baru.
+    """
+    import time as _time
+
+    deadline = _time.time() + wait
+    while True:
+        if _find_block_rules(client, ip, mac):
+            return True
+        if _time.time() >= deadline:
+            return False
+        _time.sleep(0.5)
+
+
 def block_device(settings: dict, ip: str, mac: str = "") -> dict:
-    """Tambahkan firewall drop rule untuk IP perangkat via RouterOS API."""
+    """Tambahkan firewall drop rule untuk IP+MAC perangkat via RouterOS API."""
     host, port, user, pwd = _credentials(settings)
     if not host or not user or not pwd:
         return {"ok": False, "message": "Kredensial MikroTik belum lengkap."}
@@ -244,28 +283,34 @@ def block_device(settings: dict, ip: str, mac: str = "") -> dict:
                 return {"ok": False, "message": f"Login gagal: {msg}"}
 
             # Cek apakah rule sudah ada (anti-duplikat)
-            ok_chk, replies, _ = client.run(
-                ["/ip/firewall/filter/print", f"?comment={comment}"]
-            )
-            if ok_chk:
-                for r in replies:
-                    if r and r[0].startswith("!") is False and any("=.id=" in w for w in r):
-                        return {"ok": True, "message": f"Perangkat {ip} sudah diblokir sebelumnya.", "already": True}
+            if _find_block_rules(client, ip, mac):
+                return {"ok": True, "message": f"Perangkat {ip} sudah diblokir sebelumnya.", "already": True}
 
-            ok_add, _replies, err = client.run(
-                [
-                    "/ip/firewall/filter/add",
-                    "=chain=forward",
-                    f"=src-address={ip}",
-                    "=action=drop",
-                    f"=comment=NetGuard Block {ip}" + (f" ({mac})" if mac else ""),
-                ]
-            )
+            # Hybrid match: src-address (IP) + src-mac-address (MAC) —
+            # rule hanya menjatuhkan paket yang cocok keduanya.
+            rule_words = [
+                "/ip/firewall/filter/add",
+                "=chain=forward",
+                f"=src-address={ip}",
+                "=action=drop",
+                f"=comment={comment}",
+            ]
+            if mac:
+                rule_words.append(f"=src-mac-address={mac}")
+
+            ok_add, _replies, err = client.run(rule_words)
             if not ok_add:
                 return {"ok": False, "message": f"Gagal menambah rule blokir: {err}"}
+
+            # Verifikasi 2 detik pasca-tambah rule
+            if not _verify_block_rule(client, ip, mac, wait=2.0):
+                return {
+                    "ok": False,
+                    "message": f"Rule blokir untuk {ip} tidak terverifikasi aktif di router.",
+                }
             return {
                 "ok": True,
-                "message": f"Perangkat {ip} berhasil diblokir di router MikroTik (rule firewall drop aktif).",
+                "message": f"Perangkat {ip} berhasil diblokir di router MikroTik (rule firewall drop aktif, terverifikasi).",
             }
     except (OSError, ConnectionError, TimeoutError) as exc:
         return {"ok": False, "message": f"Tidak dapat terhubung ke router {host}:{port} — {exc}"}
@@ -282,34 +327,14 @@ def unblock_device(settings: dict, ip: str, mac: str = "") -> dict:
     if not ip:
         return {"ok": False, "message": "IP perangkat tidak diketahui."}
 
-    comment = f"NetGuard Block {ip}" + (f" ({mac})" if mac else "")
     try:
         with RouterOSClient(host, port) as client:
             ok, msg = client.login(user, pwd)
             if not ok:
                 return {"ok": False, "message": f"Login gagal: {msg}"}
 
-            ok_chk, replies, _ = client.run(
-                ["/ip/firewall/filter/print", f"?comment={comment}"]
-            )
-            rule_ids = []
-            if ok_chk:
-                for r in replies:
-                    rid = next((w.split("=", 1)[1] for w in r
-                                if w.startswith("=.id=")), "")
-                    if rid:
-                        rule_ids.append(rid)
-            if not rule_ids:
-                # Coba pencocokan longgar berdasarkan prefix komentar
-                ok_chk2, replies2, _ = client.run(
-                    ["/ip/firewall/filter/print", f"?comment=NetGuard Block {ip}"]
-                )
-                if ok_chk2:
-                    for r in replies2:
-                        rid = next((w.split("=", 1)[1] for w in r
-                                    if w.startswith("=.id=")), "")
-                        if rid:
-                            rule_ids.append(rid)
+            # Hapus SEMUA rule yang cocok (MAC+IP / IP saja / varian lama)
+            rule_ids = _find_block_rules(client, ip, mac)
 
             if not rule_ids:
                 return {"ok": True, "already": True,
