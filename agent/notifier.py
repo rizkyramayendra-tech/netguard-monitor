@@ -12,7 +12,7 @@ berjalan no-op dengan aman (tidak pernah crash aplikasi).
 
 import logging
 import threading
-from typing import Callable, Optional
+from typing import Callable, Dict, Optional
 
 from . import telegram_bot as tg
 
@@ -200,7 +200,7 @@ class Notifier:
                     json={
                         "chat_id": self._chat_id,
                         "text": (
-                            "✅ <b>NetGuard Monitor</b>\n\n"
+                            "<b>NetGuard Monitor</b>\n\n"
                             "Pesan uji berhasil terkirim! "
                             "Notifikasi keamanan kini aktif."
                         ),
@@ -216,7 +216,7 @@ class Notifier:
                 return False, f"Gagal terhubung ke Telegram: {exc}"
 
         ok = self._bot.send_message(
-            "✅ <b>NetGuard Monitor</b>\n\n"
+            "<b>NetGuard Monitor</b>\n\n"
             "Pesan uji berhasil terkirim! "
             "Notifikasi keamanan kini aktif."
         )
@@ -242,7 +242,7 @@ class Notifier:
                 f"\n\n<b>Insight AI:</b>\n{insight}" if insight else ""
             )
             return self._bot.send_message(
-                "🚨 <b>PERINGATAN: Perangkat Asing Terdeteksi!</b>\n\n"
+                "<b>PERINGATAN: Perangkat Asing Terdeteksi!</b>\n\n"
                 f"• IP: <code>{ip}</code>\n"
                 f"• MAC: <code>{mac}</code>\n"
                 f"• Vendor: {vendor or 'Tidak diketahui'}\n\n"
@@ -263,7 +263,7 @@ class Notifier:
                 f"\n\n<b>Insight AI:</b>\n{insight}" if insight else ""
             )
             return self._bot.send_message(
-                "🌐 <b>INTERNET TERPUTUS!</b>\n\n"
+                "<b>INTERNET TERPUTUS!</b>\n\n"
                 f"• Diagnosis: <b>{root_cause}</b>\n"
                 f"• Detail: {detail}\n\n"
                 "NetGuard Monitor terus memantau pemulihan koneksi."
@@ -287,7 +287,7 @@ class Notifier:
             suffix = (
                 f"\n\n<b>Insight AI:</b>\n{insight}" if insight else ""
             )
-            emoji = "🔴" if severity == "critical" else "🟠"
+            emoji = "" if severity == "critical" else ""
             return self._bot.send_message(
                 f"{emoji} <b>PERINGATAN KEAMANAN [{severity.upper()}]</b>\n\n"
                 f"• {title}\n"
@@ -337,11 +337,34 @@ class Notifier:
         try:
             from . import ai_analyst
 
+            settings = self.ai_settings or {}
             result = ai_analyst.analyze(
-                self.ai_settings or {}, prompt, context=context,
+                settings, prompt, context=context,
                 kind=kind, use_cache=True,
             )
+            self._maybe_alert_quota(result, settings)
             return ai_analyst.format_ai_response(result)
         except Exception as exc:
             logger.debug("ai_insight gagal: %s", exc)
             return f"Analisis AI tidak tersedia: {exc}"
+
+    def _maybe_alert_quota(self, result: Dict, settings: Dict) -> None:
+        """Alert Telegram saat kuota AI habis (cooldown 6 jam)."""
+        try:
+            if not result.get("quota_exhausted"):
+                return
+            import time as _t
+            now = _t.time()
+            last = float(settings.get("ai_quota_alerted_at") or 0)
+            if now - last < 6 * 3600:
+                return
+            settings["ai_quota_alerted_at"] = now
+            self.send_text(
+                "<b>Peringatan: Kuota AI Habis</b>\n\n"
+                "Semua provider AI sedang kehabisan kuota atau tidak "
+                "terjangkau. NetGuard Monitor tetap melindungi penuh via "
+                "Local Expert Engine (analisis rule-based <5ms). Insight AI "
+                "pulih otomatis saat kuota tersedia kembali."
+            )
+        except Exception as exc:
+            logger.debug("Alert kuota AI (notifier) gagal: %s", exc)

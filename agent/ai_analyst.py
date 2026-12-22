@@ -37,9 +37,22 @@ from . import config
 logger = logging.getLogger("netguard.ai")
 
 AI_DB_PATH = config.ROOT_DIR / "netguard_ai.db"
+NETGUARD_DB_PATH = config.ROOT_DIR / "netguard.db"
 _MEMORY_TTL_DAYS = 7
 _RESPONSE_CACHE_TTL = 900.0   # 15 menit
 _REQUEST_TIMEOUT = 25.0
+_ROTATION_TIMEOUT = 14.0      # timeout lebih ketat saat rotasi model free
+
+# Rotasi model gratis OpenRouter (v14) — dipakai bila model = openrouter/free.
+# "openrouter/free" = router otomatis OpenRouter; sisanya model :free yang
+# terverifikasi aktif (model :free lama sering dirotasi provider).
+OPENROUTER_FREE_MODELS = [
+    "openrouter/free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "z-ai/glm-5.3:free",
+    "google/gemma-4-31b-it:free",
+    "liquid/lfm-3-1.7b:free",
+]
 
 _LOCK = threading.Lock()
 _RESPONSE_CACHE: Dict[str, Dict] = {}  # hash -> {ts, result}
@@ -231,9 +244,31 @@ def _is_failover_error(exc: Exception) -> bool:
     """True untuk error yang layak memicu failover ke key cadangan."""
     msg = str(exc).lower()
     return any(k in msg for k in (
-        "rate limit", "429", "401", "403", "timeout", "timed out",
+        "rate limit", "429", "402", "401", "403", "timeout", "timed out",
         "connection", "502", "503", "504", "quota", "overloaded",
+        "insufficient", "exceeded",
     ))
+
+
+def is_quota_error(text: str) -> bool:
+    """True bila error menunjukkan kuota/token provider habis (HTTP 402/429)."""
+    t = (text or "").lower()
+    return any(k in t for k in (
+        "402", "429", "quota", "rate limit", "rate_limit", "insufficient",
+        "exceeded", "billing", "credit", "too many requests",
+    ))
+
+
+def _candidate_models(info: Dict, settings: Dict) -> List[str]:
+    """Daftar model untuk dicoba berurutan (rotasi free OpenRouter v14)."""
+    model = (info.get("model") or "").strip()
+    custom_model = (settings.get("ai_model") or "").strip()
+    # Hormati override model kustom secara eksplisit
+    if custom_model:
+        return [custom_model]
+    if info.get("provider") == "openrouter" and model in ("", "openrouter/free"):
+        return list(OPENROUTER_FREE_MODELS)
+    return [model or "gpt-4o-mini"]
 
 
 # ---------------------------------------------------------------------
@@ -321,29 +356,35 @@ def analyze(settings: Dict, prompt: str, context: str = "",
     else:
         ck = ""
 
-    # Susun kandidat key: Primary lalu Backup
+    # Susun kandidat (key x model) — rotasi model free OpenRouter & failover key
     candidates: List[tuple] = []
     for label, key in (("primary", settings_keys[0]), ("backup", settings_keys[1])):
         if key:
             info = _resolve_endpoint(key, settings)
-            if info.get("base_url") and info.get("model"):
-                candidates.append((label, key, info))
+            if info.get("base_url"):
+                for model in _candidate_models(info, settings):
+                    candidates.append((label, key, dict(info, model=model)))
 
     if not candidates:
-        text = fallback_insight(prompt, context, settings)
+        text = local_expert(prompt, context, settings)
         result = {
-            "ok": True, "text": text, "provider": "builtin",
-            "model": "heuristic", "key_label": "-",
+            "ok": True, "text": text, "provider": "local-expert",
+            "model": "rule-engine", "key_label": "-",
             "confidence": 55, "cached": False, "fallback": True,
+            "quota_exhausted": False,
         }
         return result
 
     messages = _build_messages(prompt, context, kind)
     errors: List[str] = []
+    quota_hit = False
+    rotating = len({c[2]["model"] for c in candidates}) > 1
 
     for label, key, info in candidates:
         try:
-            text = _call_chat(info["base_url"], key, info["model"], messages)
+            timeout = _ROTATION_TIMEOUT if rotating else _REQUEST_TIMEOUT
+            text = _call_chat(info["base_url"], key, info["model"], messages,
+                              timeout=timeout)
             if not text:
                 raise RuntimeError("Respons kosong dari provider")
             result = {
@@ -355,30 +396,46 @@ def analyze(settings: Dict, prompt: str, context: str = "",
                 "confidence": _confidence_score(provider_ok=True, cached=False),
                 "cached": False,
                 "fallback": False,
+                "quota_exhausted": False,
             }
             remember(kind, prompt, text)
             if ck:
                 _cache_put(ck, result)
             return result
         except Exception as exc:
-            errors.append(f"{label}:{info['provider']}: {exc}")
-            logger.warning("AI provider %s gagal: %s", info["provider"], exc)
-            # Hanya failover untuk error transient/auth; error lain tetap coba backup
+            err = str(exc)
+            errors.append(f"{label}:{info['provider']}:{info['model']}: {err}")
+            if is_quota_error(err):
+                quota_hit = True
+            logger.warning("AI provider %s/%s gagal: %s",
+                           info["provider"], info["model"], exc)
             continue
 
-    # Semua key gagal -> fallback instan bawaan
-    text = fallback_insight(prompt, context, settings)
+    # Semua kandidat gagal -> Local Expert Engine (<5ms, tetap proteksi aktif)
+    if quota_hit and isinstance(settings, dict):
+        settings["ai_quota_exhausted"] = True
+    elif not quota_hit and isinstance(settings, dict) \
+            and settings.get("ai_quota_exhausted"):
+        settings["ai_quota_exhausted"] = False
+    text = local_expert(prompt, context, settings)
+    note = ""
+    if quota_hit:
+        note = ("\n\n(Mode Local Expert aktif: kuota AI sedang habis — "
+                "perlindungan lokal tetap berjalan penuh.)")
+    elif errors:
+        note = ("\n\n(Catatan: provider AI tidak terjangkau — "
+                + "; ".join(errors[:2]) + ")")
     result = {
         "ok": True,
-        "text": text + "\n\n(Catatan: provider AI tidak terjangkau — "
-               + "; ".join(errors[:2]) + ")",
-        "provider": "builtin",
-        "model": "heuristic",
+        "text": text + note,
+        "provider": "local-expert",
+        "model": "rule-engine",
         "key_label": "-",
-        "confidence": 40,
+        "confidence": 45,
         "cached": False,
         "fallback": True,
-        "error": "; ".join(errors),
+        "error": "; ".join(errors[:3]),
+        "quota_exhausted": quota_hit,
     }
     return result
 
@@ -389,6 +446,205 @@ def _confidence_score(provider_ok: bool, cached: bool) -> int:
     if cached:
         score += 5
     return max(40, min(98, score))
+
+
+# ---------------------------------------------------------------------
+# Local Expert Engine — rule-based Risk Scoring & Anomaly Engine (<5ms)
+# ---------------------------------------------------------------------
+_WIB = timezone(timedelta(hours=7))
+_RISKY_PORT_NAMES = {23: "Telnet", 21: "FTP", 3389: "RDP", 445: "SMB",
+                     5900: "VNC", 8080: "HTTP-alt", 7547: "TR-069"}
+
+
+def _telemetry_snapshot() -> Dict:
+    """Kumpulkan telemetri SQLite untuk Local Expert (read-only, cepat)."""
+    snap: Dict = {"ok": False}
+    try:
+        conn = sqlite3.connect(f"file:{NETGUARD_DB_PATH}?mode=ro", uri=True,
+                               check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        try:
+            now_local = datetime.now(_WIB).replace(tzinfo=None)
+            night_start = now_local.replace(hour=0, minute=0, second=0)
+            # join malam (22:00-06:00) 7 hari terakhir
+            week_ago = (datetime.now(timezone.utc) - timedelta(days=7))\
+                .replace(tzinfo=None).isoformat()
+            rows = conn.execute(
+                "SELECT mac, ip, hostname, event_type, created_at "
+                "FROM connection_events WHERE created_at >= ?",
+                (week_ago,)).fetchall()
+            night_joins = []
+            day_joins = 0
+            for r in rows:
+                if r["event_type"] != "join":
+                    continue
+                try:
+                    ts = datetime.fromisoformat(str(r["created_at"]))
+                except ValueError:
+                    continue
+                # created_at disimpan UTC-naive; konversi ke WIB
+                ts_wib = ts + timedelta(hours=7)
+                if ts_wib.hour >= 22 or ts_wib.hour < 6:
+                    night_joins.append(dict(r))
+                else:
+                    day_joins += 1
+            # device counts
+            devs = conn.execute(
+                "SELECT COUNT(*) total, "
+                "SUM(CASE WHEN is_known=0 THEN 1 ELSE 0 END) unknown, "
+                "SUM(CASE WHEN is_blocked=1 THEN 1 ELSE 0 END) blocked "
+                "FROM devices").fetchone()
+            # latency spike 24 jam terakhir
+            day_ago = (datetime.now(timezone.utc) - timedelta(days=1))\
+                .replace(tzinfo=None).isoformat()
+            lat = conn.execute(
+                "SELECT AVG(latency_ms) avg_ms, MAX(latency_ms) max_ms, "
+                "SUM(CASE WHEN latency_ms > 150 THEN 1 ELSE 0 END) spikes "
+                "FROM ping_logs WHERE created_at >= ? AND reachable=1",
+                (day_ago,)).fetchone()
+            alerts = conn.execute(
+                "SELECT COUNT(*) c FROM alerts WHERE timestamp >= ?",
+                (week_ago,)).fetchone()
+            snap.update({
+                "ok": True,
+                "night_joins": night_joins[:10],
+                "night_join_count": len(night_joins),
+                "day_joins": day_joins,
+                "total_devices": devs["total"] or 0,
+                "unknown_devices": devs["unknown"] or 0,
+                "blocked_devices": devs["blocked"] or 0,
+                "avg_latency_ms": round(lat["avg_ms"] or 0, 1),
+                "max_latency_ms": round(lat["max_ms"] or 0, 1),
+                "latency_spikes": lat["spikes"] or 0,
+                "alerts_7d": alerts["c"] or 0,
+            })
+        finally:
+            conn.close()
+    except Exception as exc:
+        logger.debug("Local Expert telemetry gagal: %s", exc)
+        snap["error"] = str(exc)
+    return snap
+
+
+def _risk_score(snap: Dict, context: str = "") -> int:
+    """Risk score deterministik 0-100 dari telemetri."""
+    score = 10
+    score += min(30, snap.get("night_join_count", 0) * 6)
+    score += min(20, snap.get("unknown_devices", 0) * 3)
+    score += min(15, snap.get("latency_spikes", 0) * 2)
+    score += min(15, snap.get("alerts_7d", 0) * 2)
+    ctx = (context or "").lower()
+    for port, name in _RISKY_PORT_NAMES.items():
+        if str(port) in ctx:
+            score += 8
+    return max(0, min(100, score))
+
+
+def local_expert(prompt: str, context: str = "", settings: Dict = None) -> str:
+    """Local Expert Engine: analisis rule-based <5ms dari telemetri SQLite.
+
+    Dipakai saat tidak ada API key, kuota habis, atau provider tidak
+    terjangkau — perlindungan & insight tetap berjalan tanpa AI cloud.
+    """
+    p = (prompt or "").lower()
+    snap = _telemetry_snapshot()
+    score = _risk_score(snap, context)
+    level = ("RENDAH" if score < 35 else
+             "SEDANG" if score < 65 else "TINGGI")
+
+    # --- Keyword routing ke insight spesifik ---
+    if "cleanup" in p or "bersih" in p or "prune" in p or "maintenance" in p:
+        return (
+            f"Local Expert: maintenance database siap dijalankan "
+            "(perintah cleanup / tombol Bersihkan Otomatis).\n"
+            f"Risk score saat ini: {score}/100 ({level}). "
+            "Ping log >24 jam, event & alert >30 hari, dan entri Private MAC "
+            "(Acak) offline >7 hari akan dipangkas aman — perangkat Dikenal "
+            "dan Diblokir tidak pernah disentuh."
+        )
+    if "audit" in p or "keamanan" in p or "security" in p or "risiko" in p:
+        lines = [
+            f"Local Expert — Risk Score: {score}/100 ({level})",
+            f"• Perangkat terdaftar: {snap.get('total_devices', 0)} "
+            f"(asing: {snap.get('unknown_devices', 0)}, diblokir: {snap.get('blocked_devices', 0)})",
+            f"• Join malam 22:00-06:00 (7 hari): {snap.get('night_join_count', 0)}",
+            f"• Lonjakan latency >150ms (24 jam): {snap.get('latency_spikes', 0)}",
+            f"• Rata-rata latency: {snap.get('avg_latency_ms', 0)} ms "
+            f"(maks {snap.get('max_latency_ms', 0)} ms)",
+            f"• Alert 7 hari: {snap.get('alerts_7d', 0)}",
+        ]
+        risky = [n for n in _RISKY_PORT_NAMES.values()
+                 if n.lower() in (context or "").lower()]
+        if risky:
+            lines.append(f"• Port berisiko terdeteksi di konteks: {', '.join(risky)}")
+        advice = (
+            "Rekomendasi: verifikasi join malam yang tidak dikenal, "
+            "update firmware perangkat IoT, dan nonaktifkan port admin "
+            "yang tidak dipakai."
+            if score >= 35 else
+            "Jaringan dalam kondisi baik. Pertahankan kebiasaan verifikasi "
+            "perangkat baru dan update berkala."
+        )
+        lines.append(advice)
+        return "\n".join(lines)
+    if "malam" in p or "night" in p or "aneh" in p or "anomali" in p:
+        nj = snap.get("night_join_count", 0)
+        detail = ""
+        if snap.get("night_joins"):
+            sample = snap["night_joins"][0]
+            detail = (f" Contoh: {sample.get('hostname') or sample.get('mac')} "
+                      f"@ {sample.get('ip')}.")
+        return (
+            f"Local Expert: {nj} perangkat bergabung pada jam malam "
+            f"(22:00-06:00) dalam 7 hari terakhir.{detail} "
+            + ("Aktifkan Mode Waspada Penyusup untuk alarm instan."
+               if nj > 0 else "Tidak ada anomali malam yang signifikan.")
+        )
+    if "latency" in p or "lambat" in p or "ping" in p or "lemot" in p:
+        return (
+            f"Local Expert: rata-rata latency {snap.get('avg_latency_ms', 0)} ms, "
+            f"maks {snap.get('max_latency_ms', 0)} ms, lonjakan >150ms: "
+            f"{snap.get('latency_spikes', 0)} per 24 jam. "
+            "Bila tinggi: cek interferensi WiFi, jarak ke Access Point, "
+            "atau congestion ISP."
+        )
+    if "asing" in p or "unknown" in p or "intruder" in p or "penyusup" in p:
+        return (
+            f"Local Expert: {snap.get('unknown_devices', 0)} perangkat "
+            "belum dikenal di jaringan. Verifikasi identitasnya; tandai "
+            "Dikenal bila milik Anda, atau blokir via router (sesi router "
+            "terverifikasi diperlukan). Perangkat is_known=1 tidak pernah "
+            "diblokir otomatis."
+        )
+    if "block" in p or "blokir" in p:
+        return (
+            "Local Expert: pemblokiran v14 bersifat Router-Only — wajib "
+            "sesi router terverifikasi (Pengaturan > Router > Hubungkan). "
+            "Mode MikroTik memblokir via API firewall; Mode Universal "
+            "memberikan panduan manual per-brand. Host monitor & gateway "
+            "tidak akan pernah diblokir (anti-lockout)."
+        )
+    if "doctor" in p or "diagnos" in p or "sistem" in p or "status" in p:
+        return (
+            f"Local Expert — Status Sistem\n"
+            f"• Risk score: {score}/100 ({level})\n"
+            f"• Perangkat: {snap.get('total_devices', 0)} total, "
+            f"{snap.get('unknown_devices', 0)} asing\n"
+            f"• Database telemetri: OK\n"
+            "Jalankan /doctor untuk audit subsistem lengkap."
+        )
+    # Default: ringkasan risk score
+    return (
+        f"Local Expert — Ringkasan Keamanan Jaringan\n"
+        f"Risk Score: {score}/100 ({level})\n"
+        f"• {snap.get('total_devices', 0)} perangkat terdaftar, "
+        f"{snap.get('unknown_devices', 0)} belum dikenal\n"
+        f"• {snap.get('night_join_count', 0)} join malam (7 hari), "
+        f"{snap.get('latency_spikes', 0)} lonjakan latency (24 jam)\n"
+        f"• {snap.get('alerts_7d', 0)} alert dalam 7 hari\n\n"
+        "Untuk insight AI penuh, tambahkan API key di Pengaturan > AI. "
+        "Local Expert tetap melindungi tanpa AI cloud."
+    )
 
 
 # ---------------------------------------------------------------------

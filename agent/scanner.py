@@ -186,7 +186,7 @@ def mac_vendor(mac: str) -> str:
 # ---------------------------------------------------------------------
 # Ping Sweep + System ARP Cache (fallback tanpa Npcap/root)
 # ---------------------------------------------------------------------
-def _tcp_seed_once(ip: str, port: int = 80, timeout: float = 0.4) -> bool:
+def _tcp_seed_once(ip: str, port: int = 80, timeout: float = 0.3) -> bool:
     """TCP connect cepat ke satu port — sekalian 'men-seed' tabel ARP
     kernel untuk IP target tanpa perlu spawn proses ping."""
     try:
@@ -502,13 +502,19 @@ def classify_device(
 
 
 def _probe_unclassified(devices: List[Dict], gateway_ip: Optional[str]) -> None:
-    """Probe port TCP untuk perangkat yang masih 'other' (paralel)."""
+    """Probe port TCP untuk perangkat yang masih 'other' (paralel).
+
+    v14: dipertahankan untuk kompatibilitas — enrich_devices kini
+    mem-probe semua kandidat di awal dan mengoper open_ports langsung
+    ke classify_device, jadi fungsi ini tidak lagi dipanggil.
+    """
     targets = [
         d for d in devices
         if d.get("device_type") == "other"
         and d.get("ip")
         and d.get("ip") != gateway_ip
         and d.get("mac") != "00:00:00:00:00:00"
+        and not d.get("open_ports")
     ]
     if not targets:
         return
@@ -542,7 +548,7 @@ _LATENCY_PORTS = (
     8291, 8728, 53,
     62078, 5555, 8008, 8009, 5353, 80, 443, 22, 8080, 445, 9100,
 )
-_TCP_PROBE_TIMEOUT = 0.7
+_TCP_PROBE_TIMEOUT = 0.55
 
 
 def _tcp_probe_timed(ip: str, port: int, timeout: float = _TCP_PROBE_TIMEOUT) -> Optional[float]:
@@ -566,7 +572,7 @@ def _icmp_quick_ping(ip: str, timeout_ms: int = 800) -> Optional[float]:
         else:
             cmd = ["ping", "-c", "1", "-W", str(max(1, timeout_ms // 1000)), ip]
         out = subprocess.run(cmd, capture_output=True, text=True,
-                             timeout=4).stdout or ""
+                             timeout=2.5).stdout or ""
         m = re.search(r"time[=<](\d+(?:\.\d+)?)\s*ms", out)
         if m:
             return float(m.group(1))
@@ -992,7 +998,7 @@ def _resolve_hostname_parallel(ip: str, current: str) -> str:
     if current:
         return current
     with ThreadPoolExecutor(max_workers=2) as pool:
-        f_nbt = pool.submit(_run_bounded, _nbtstat_name, 1.5, ip)
+        f_nbt = pool.submit(_run_bounded, _nbtstat_name, 0.7, ip)
         f_dns = pool.submit(_resolve_hostname, ip)
         return f_nbt.result() or f_dns.result() or ""
 
@@ -1022,6 +1028,14 @@ def enrich_devices(devices: List[Dict], gateway_ip: Optional[str] = None) -> Lis
         _fp_set(mac, d.get("hostname", ""), d.get("vendor", ""))
 
     workers = min(32, len(devices))
+    # Probe port untuk SEMUA kandidat non-gateway berjalan PARALEL dengan
+    # resolusi hostname — hasil port langsung dipakai classify_device
+    # (satu tahap, bukan dua berturut-turut).
+    probe_targets = [
+        d for d in devices
+        if d.get("ip") and d.get("ip") != gateway_ip
+        and d.get("mac") not in ("", "00:00:00:00:00:00")
+    ]
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = {
             pool.submit(
@@ -1029,12 +1043,23 @@ def enrich_devices(devices: List[Dict], gateway_ip: Optional[str] = None) -> Lis
             ): d
             for d in devices
         }
+        probe_futs = {
+            pool.submit(_probe_ports, d["ip"]): d for d in probe_targets
+        }
         for fut in as_completed(futures):
             d = futures[fut]
             try:
                 d["hostname"] = fut.result()
             except Exception:
                 pass
+        for fut in as_completed(probe_futs):
+            d = probe_futs[fut]
+            try:
+                ports = fut.result()
+            except Exception:
+                continue
+            if ports:
+                d["open_ports"] = sorted(ports)
 
     # Discovery nama via SSDP/mDNS untuk perangkat tanpa hostname
     try:
@@ -1047,7 +1072,7 @@ def enrich_devices(devices: List[Dict], gateway_ip: Optional[str] = None) -> Lis
         private = is_private_mac(mac) if mac != "00:00:00:00:00:00" else False
         vendor = d.get("vendor", "")
         if private and vendor in ("", "Vendor Tidak Diketahui"):
-            vendor = "Perangkat Mobile (Private MAC)"
+            vendor = "Private MAC (Acak)"
         d["vendor"] = vendor
         d["is_private_mac"] = private
         d["device_type"] = classify_device(
@@ -1056,13 +1081,8 @@ def enrich_devices(devices: List[Dict], gateway_ip: Optional[str] = None) -> Lis
             vendor=vendor,
             gateway_ip=gateway_ip,
             is_private=private,
+            open_ports=d.get("open_ports"),
         )
-
-    # Tahap 2: probing port untuk perangkat yang masih 'other'
-    try:
-        _probe_unclassified(devices, gateway_ip)
-    except Exception as exc:
-        logger.debug("Port probe klasifikasi gagal: %s", exc)
 
     return devices
 
@@ -1130,24 +1150,34 @@ def arp_scan(
         else:
             ip_macs[ip] = mac
 
-    # --- Metode 1: ARP scan Scapy ------------------------------------
-    try:
-        from scapy.all import ARP, Ether, srp, conf
-    except ImportError:
-        logger.error("Scapy belum terinstal. Jalankan: pip install scapy")
-    else:
+    # --- Metode 1 & 2 PARALEL ----------------------------------------
+    # Scapy ARP scan dan ping-sweep TCP-seed berjalan konkuren di dua
+    # thread — total waktu = max(keduanya), bukan jumlah. Hasil digabung
+    # berdasarkan IP (Scapy diprioritaskan untuk entry yang sama).
+    scapy_ok = False
+    scapy_error: Optional[str] = None
+
+    def _scapy_arp() -> List[Dict]:
+        nonlocal scapy_ok, scapy_error
+        try:
+            from scapy.all import ARP, Ether, srp, conf
+        except ImportError:
+            logger.error("Scapy belum terinstal. Jalankan: pip install scapy")
+            scapy_error = "scapy_missing"
+            return []
         conf.verb = 0
         try:
             packet = Ether(dst="ff:ff:ff:ff:ff:ff") / ARP(pdst=subnet)
             # Timeout ketat agar total scan < 1.5 detik; host yang terlewat
             # tetap ditangkap oleh ping sweep + tabel ARP OS di bawah.
-            answered, _unanswered = srp(packet, timeout=1.0, retry=0, verbose=0)
+            answered, _unanswered = srp(packet, timeout=0.9, retry=0, verbose=0)
             scapy_ok = True
+            out: List[Dict] = []
             for _sent, received in answered:
                 ip = received.psrc
                 mac = received.hwsrc.upper()
                 _note_ip_mac(ip, mac)
-                devices.append(
+                out.append(
                     {
                         "ip": ip,
                         "mac": mac,
@@ -1156,35 +1186,66 @@ def arp_scan(
                         "last_seen": now,
                     }
                 )
-                seen_ips.add(ip)
+            return out
         except PermissionError as exc:
+            scapy_error = str(exc)
             logger.warning(
                 "ARP scan Scapy ditolak (butuh Npcap/root): %s. "
                 "Beralih ke ping sweep + ARP cache.",
                 exc,
             )
         except Exception as exc:
+            scapy_error = str(exc)
             logger.warning("ARP scan Scapy gagal: %s. Beralih ke ping sweep.", exc)
+        return []
 
-    # --- Metode 2: Ping sweep + ARP cache OS --------------------------
-    # Selalu dijalankan sebagai pelengkap; jika Scapy gagal total,
-    # metode ini tetap menjamin perangkat terdeteksi.
+    def _sweep_arp() -> List[Dict]:
+        try:
+            return ping_sweep_devices(subnet)
+        except Exception as exc:
+            logger.error("Ping sweep gagal: %s", exc)
+            return []
+
+    _t0_scan = time.perf_counter()
+    pool = ThreadPoolExecutor(max_workers=2)
+    f_scapy = pool.submit(_scapy_arp)
+    f_sweep = pool.submit(_sweep_arp)
+    sweep_devices = f_sweep.result()
+    # Sweep TCP-seed sudah mengisi tabel ARP OS dengan data setara Scapy.
+    # Bila sweep sehat (>=3 perangkat), Scapy hanya diberi grace 0.25 dtk —
+    # bila tidak, Scapy menjadi fallback utama dan ditunggu lebih lama.
+    # Proses Scapy yang terlambat tetap selesai di background.
+    _t_scan = time.perf_counter()
+    _scapy_budget = 1.6 if len(sweep_devices) < 3 else 0.25
     try:
-        sweep = ping_sweep_devices(subnet)
-        added = 0
-        for dev in sweep:
-            mac = (dev.get("mac") or "").upper()
-            if mac and mac != "00:00:00:00:00:00":
-                _note_ip_mac(dev["ip"], mac)
-            if dev["ip"] in seen_ips:
-                continue
+        scapy_devices = f_scapy.result(
+            timeout=max(0.0, _scapy_budget - (_t_scan - _t0_scan))
+        )
+    except Exception:
+        scapy_devices = []
+        logger.debug("Scapy ARP timeout — hasil sweep sudah mencukupi.")
+    pool.shutdown(wait=False)
+
+    for dev in scapy_devices:
+        if dev["ip"] not in seen_ips:
             devices.append(dev)
             seen_ips.add(dev["ip"])
-            added += 1
-        if added:
-            logger.info("Ping sweep menemukan %d perangkat tambahan", added)
-    except Exception as exc:
-        logger.error("Ping sweep gagal: %s", exc)
+
+    # --- Metode 2 hasil: Ping sweep + ARP cache OS --------------------
+    # Selalu dijalankan sebagai pelengkap; jika Scapy gagal total,
+    # metode ini tetap menjamin perangkat terdeteksi.
+    added = 0
+    for dev in sweep_devices:
+        mac = (dev.get("mac") or "").upper()
+        if mac and mac != "00:00:00:00:00:00":
+            _note_ip_mac(dev["ip"], mac)
+        if dev["ip"] in seen_ips:
+            continue
+        devices.append(dev)
+        seen_ips.add(dev["ip"])
+        added += 1
+    if added:
+        logger.info("Ping sweep menemukan %d perangkat tambahan", added)
 
     # --- Host lokal & gateway ----------------------------------------
     _merge_local_host(devices, now)
@@ -1260,14 +1321,23 @@ def _merge_local_host(devices: List[Dict], now: str) -> None:
         )
 
 
+_LOCAL_MAC_CACHE: Optional[str] = None
+_LOCAL_MAC_TRIED = False
+
+
 def _get_local_mac() -> str:
-    """Ambil MAC address interface utama."""
+    """Ambil MAC address interface utama (di-cache — lookup scapy lambat)."""
+    global _LOCAL_MAC_CACHE, _LOCAL_MAC_TRIED
+    if _LOCAL_MAC_TRIED:
+        return _LOCAL_MAC_CACHE or "00:00:00:00:00:00"
+    _LOCAL_MAC_TRIED = True
     try:
         from scapy.all import get_if_hwaddr, conf
 
         mac = get_if_hwaddr(conf.iface)
         if mac and mac != "00:00:00:00:00:00":
-            return mac.upper()
+            _LOCAL_MAC_CACHE = mac.upper()
+            return _LOCAL_MAC_CACHE
     except Exception:
         pass
     # Fallback: MAC node pertama yang dilaporkan OS (uuid.getnode)
@@ -1276,7 +1346,10 @@ def _get_local_mac() -> str:
 
         node = uuid.getnode()
         if node and (node >> 40) % 2 == 0:  # bukan multicast
-            return ":".join(f"{(node >> s) & 0xFF:02X}" for s in range(40, -1, -8))
+            _LOCAL_MAC_CACHE = ":".join(
+                f"{(node >> s) & 0xFF:02X}" for s in range(40, -1, -8)
+            )
+            return _LOCAL_MAC_CACHE
     except Exception:
         pass
     return "00:00:00:00:00:00"
@@ -1295,7 +1368,7 @@ def _resolve_hostname(ip: str) -> str:
 
     t = threading.Thread(target=_lookup, daemon=True)
     t.start()
-    t.join(timeout=1.0)
+    t.join(timeout=0.7)
     return result[0] if result else ""
 
 
@@ -1398,10 +1471,17 @@ def audit_device_ports(ip: str) -> Dict:
 # ---------------------------------------------------------------------
 # Deteksi Gateway
 # ---------------------------------------------------------------------
+_GW_CACHE: Dict[str, object] = {"ip": None, "ts": 0.0}
+_GW_TTL = 20.0  # detik — gateway praktis tidak berubah antar-scan
+
+
 def detect_gateway() -> Optional[str]:
-    """Deteksi alamat IP default gateway secara otomatis."""
+    """Deteksi alamat IP default gateway secara otomatis (cache 20 dtk)."""
     if config.GATEWAY_IP:
         return config.GATEWAY_IP
+    now = time.time()
+    if _GW_CACHE["ip"] and now - float(_GW_CACHE["ts"]) < _GW_TTL:
+        return _GW_CACHE["ip"]  # type: ignore[return-value]
 
     system = platform.system()
 
@@ -1419,6 +1499,8 @@ def detect_gateway() -> Optional[str]:
                 if parts and parts[0] == "0.0.0.0" and len(parts) >= 3:
                     gateway = parts[2]
                     if gateway.count(".") == 3:
+                        _GW_CACHE["ip"] = gateway
+                        _GW_CACHE["ts"] = time.time()
                         return gateway
         else:
             out = subprocess.check_output(
@@ -1429,6 +1511,8 @@ def detect_gateway() -> Optional[str]:
                     parts = line.split()
                     for i, tok in enumerate(parts):
                         if tok == "via" and i + 1 < len(parts):
+                            _GW_CACHE["ip"] = parts[i + 1]
+                            _GW_CACHE["ts"] = time.time()
                             return parts[i + 1]
     except Exception as exc:
         logger.debug("Gagal deteksi gateway: %s", exc)

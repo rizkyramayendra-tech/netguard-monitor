@@ -39,3 +39,7 @@ Thumbs.db
 .idea/
 .vscode/
 *.swp
+# Tooling agent & skills (lokal, tidak di-commit)
+.agents/
+.windsurf/
+skills-lock.json

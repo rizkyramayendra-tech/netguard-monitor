@@ -34,6 +34,21 @@
     input.alias-input { background: transparent; border: 1px solid transparent; }
     input.alias-input:hover, input.alias-input:focus { border-color: #334155; background: #0f172a; outline: none; }
     * { transition: background-color .25s ease, color .15s ease, border-color .25s ease; }
+    /* Tactile click feedback (v14) */
+    button:active, .btn-action:active, a.btn-action:active { transform: scale(0.98); }
+    /* Toast notifikasi */
+    .ng-toast { pointer-events: auto; display: flex; align-items: center; gap: 8px;
+      padding: 10px 16px; border-radius: 12px; font-size: 12px; font-weight: 600;
+      background: #1e293b; color: #e2e8f0; border: 1px solid #334155;
+      box-shadow: 0 12px 32px rgba(0,0,0,.35); animation: toastIn .22s ease-out; }
+    .ng-toast.err { background: #450a0a; border-color: #7f1d1d; color: #fecaca; }
+    .ng-toast.ok { border-color: rgba(16,185,129,.4); }
+    html.light .ng-toast { background: #ffffff; color: #0f172a; border-color: #cbd5e1;
+      box-shadow: 0 12px 32px rgba(15,23,42,.15); }
+    html.light .ng-toast.err { background: #fef2f2; border-color: #fecaca; color: #991b1b; }
+    @keyframes toastIn { from { opacity: 0; transform: translateY(8px);} to { opacity: 1; transform: none;} }
+    .ng-toast.out { opacity: 0; transform: translateY(6px); transition: all .25s ease; }
+    button { transition: transform .12s ease, background-color .25s ease, color .15s ease, border-color .25s ease, box-shadow .25s ease; }
 
     /* ================= LIGHT THEME (Official) ================= */
     html.light body { background: #f1f5f9 !important; color: #0f172a; }
@@ -141,7 +156,7 @@
       backdrop-filter: blur(16px) saturate(140%);
       -webkit-backdrop-filter: blur(16px) saturate(140%);
     }
-    html.light header { background: rgba(255,255,255,.82) !important; }
+    html.light header { background: #ffffff !important; }
     /* Kartu panel: elevasi halus + glow border saat hover */
     main .rounded-xl.border {
       transition: border-color .25s ease, box-shadow .25s ease, transform .25s ease;
@@ -171,7 +186,7 @@
     /* Pill filter aktif lebih kontras di Light Mode */
     html.light .pill.bg-emerald-500\/20 { background: rgba(5,150,105,.14) !important; }
 
-    /* ================= V13.0 LIQUID GLASS & TACTILE ================= */
+    /* ================= V14.0 LIQUID GLASS & TACTILE ================= */
     /* Specular top-edge highlight pada permukaan kaca */
     main .rounded-xl.border, header, .dt-tabbar {
       box-shadow: inset 0 1px 0 rgba(255,255,255,.06);
@@ -390,7 +405,7 @@
 <body class="bg-slate-950 text-slate-100 min-h-screen">
 
   <!-- ===================== HEADER ===================== -->
-  <header class="border-b border-slate-800 bg-slate-900/80 backdrop-blur sticky top-0 z-20">
+  <header class="border-b border-slate-800 bg-slate-900 sticky top-0 z-50">
     <div class="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between">
       <div class="flex items-center gap-3">
         <div class="radar w-9 h-9 rounded-lg bg-sky-500/10 border border-sky-500/30 flex items-center justify-center">
@@ -401,7 +416,7 @@
           </svg>
         </div>
         <div>
-          <h1 class="text-lg font-bold leading-tight">NetGuard Monitor <span class="text-xs align-middle px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400">v13.0</span></h1>
+          <h1 class="text-lg font-bold leading-tight">NetGuard Monitor <span class="text-xs align-middle px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400">v14.0</span></h1>
           <p class="text-xs text-slate-400">Dasbor Keamanan &amp; Diagnostik Jaringan</p>
         </div>
       </div>
@@ -441,6 +456,15 @@
   </header>
 
   <main class="max-w-7xl mx-auto px-4 py-6 space-y-6">
+
+    <!-- Banner Kuota AI Habis (v14) -->
+    <div id="ai-quota-banner" class="hidden rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 flex items-start gap-3">
+      <svg class="w-5 h-5 text-amber-400 shrink-0 mt-0.5" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126ZM12 15.75h.007v.008H12v-.008Z"/></svg>
+      <div class="flex-1 text-xs text-amber-200">
+        <b>Kuota AI sedang habis.</b> NetGuard Monitor beralih ke <b>Local Expert Engine</b> — perlindungan &amp; analisis tetap aktif penuh tanpa AI cloud. Insight AI pulih otomatis saat kuota tersedia atau API key baru ditambahkan.
+      </div>
+      <button onclick="dismissQuotaBanner()" class="text-amber-300/70 hover:text-amber-200 text-lg leading-none">✕</button>
+    </div>
 
     <!-- Alarm Mode Waspada Penyusup -->
     <div id="intruder-banner" class="hidden fixed top-0 left-0 right-0 z-50 bg-red-600 text-white px-4 py-3 shadow-lg">
@@ -553,7 +577,7 @@
     <section data-dtab="1" class="grid grid-cols-2 sm:grid-cols-4 gap-2">
       <button onclick="triggerScan()" class="btn-action py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition shadow-sm inline-flex items-center justify-center gap-1.5"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182"/></svg>Scan Ulang</button>
       <button onclick="triggerSpeedtest()" class="btn-action py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold transition shadow-sm inline-flex items-center justify-center gap-1.5"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6v12m-3-2.818.879.659c1.171.879 3.07.879 4.242 0 1.172-.879 1.172-2.303 0-3.182C13.536 12.219 12.768 12 12 12c-.725 0-1.45-.22-2.003-.659-1.106-.879-1.106-2.303 0-3.182s2.9-.879 4.006 0l.415.33M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z"/></svg>Speedtest</button>
-      <a href="/api/backup" download class="btn-action py-2.5 rounded-xl bg-slate-700/70 hover:bg-slate-700 border border-slate-600/60 text-slate-200 text-xs font-bold transition shadow-sm text-center flex items-center justify-center gap-1.5"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M20.25 6.375c0 2.278-3.694 4.125-8.25 4.125S3.75 8.653 3.75 6.375m16.5 0c0-2.278-3.694-4.125-8.25-4.125S3.75 4.097 3.75 6.375m16.5 0v11.25c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125V6.375m16.5 0v3.75m-16.5-3.75v3.75m16.5 0v3.75C20.25 16.153 16.556 18 12 18s-8.25-1.847-8.25-4.125v-3.75m16.5 0c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125"/></svg>Backup JSON</a>
+      <a href="/api/backup" download onclick="toast('Backup JSON diunduh')" class="btn-action py-2.5 rounded-xl bg-slate-700/70 hover:bg-slate-700 border border-slate-600/60 text-slate-200 text-xs font-bold transition shadow-sm text-center flex items-center justify-center gap-1.5"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M20.25 6.375c0 2.278-3.694 4.125-8.25 4.125S3.75 8.653 3.75 6.375m16.5 0c0-2.278-3.694-4.125-8.25-4.125S3.75 4.097 3.75 6.375m16.5 0v11.25c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125V6.375m16.5 0v3.75m-16.5-3.75v3.75m16.5 0v3.75C20.25 16.153 16.556 18 12 18s-8.25-1.847-8.25-4.125v-3.75m16.5 0c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125"/></svg>Backup JSON</a>
       <button onclick="document.getElementById('restore-file').click()" class="btn-action py-2.5 rounded-xl bg-slate-700/70 hover:bg-slate-700 border border-slate-600/60 text-slate-200 text-xs font-bold transition shadow-sm inline-flex items-center justify-center gap-1.5"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 12c0-1.232-.046-2.453-.138-3.662a4.006 4.006 0 0 0-3.7-3.7 48.678 48.678 0 0 0-7.324 0 4.006 4.006 0 0 0-3.7 3.7c-.017.22-.032.441-.046.662M19.5 12l3-3m-3 3-3-3m-12 3c0 1.232.046 2.453.138 3.662a4.006 4.006 0 0 0 3.7 3.7 48.656 48.656 0 0 0 7.324 0 4.006 4.006 0 0 0 3.7-3.7c.017-.22.032-.441.046-.662M4.5 12l3 3m-3-3-3 3"/></svg>Restore</button>
       <input id="restore-file" type="file" accept=".json,application/json" class="hidden" onchange="restoreBackup(this)" />
     </section>
@@ -631,7 +655,7 @@
           <p class="text-[11px] text-slate-500">Pause scan &amp; diagnostik — bot Telegram tetap aktif.</p>
           <button onclick="runCleanup(this)"
             class="w-full py-2 rounded-lg bg-slate-700/60 border border-slate-600/50 text-slate-200 hover:bg-slate-700 text-sm font-semibold transition">
-            Bersihkan Cache
+            Bersihkan Otomatis
           </button>
           <p id="cleanup-result" class="text-[11px] text-emerald-400 hidden"></p>
         </div>
@@ -664,6 +688,14 @@
               <span class="text-xs text-slate-400">Mode Waspada Penyusup</span>
               <span class="relative inline-block w-10 h-5">
                 <input type="checkbox" id="intruder-toggle" class="peer sr-only" onchange="toggleIntruder(this.checked)" />
+                <span class="intruder-track absolute inset-0 rounded-full transition"></span>
+                <span class="absolute left-0.5 top-0.5 w-4 h-4 rounded-full bg-white transition-transform peer-checked:translate-x-5"></span>
+              </span>
+            </label>
+            <label class="flex items-center gap-2 cursor-pointer select-none" title="Alert untuk perangkat Private MAC (Acak) — matikan untuk mengurangi alarm HP yang ganti-ganti MAC">
+              <span class="text-xs text-slate-400">Alert Private MAC</span>
+              <span class="relative inline-block w-10 h-5">
+                <input type="checkbox" id="private-mac-toggle" class="peer sr-only" onchange="togglePrivateMac(this.checked)" />
                 <span class="intruder-track absolute inset-0 rounded-full transition"></span>
                 <span class="absolute left-0.5 top-0.5 w-4 h-4 rounded-full bg-white transition-transform peer-checked:translate-x-5"></span>
               </span>
@@ -749,10 +781,13 @@
     </section>
 
     <footer class="text-center text-xs text-slate-600 pb-6 space-y-1">
-      <p>NetGuard Monitor v13.0 • <span class="text-slate-500">Dikembangkan oleh <span class="font-semibold text-slate-400">Rizky Rama Yendra</span></span></p>
+      <p>NetGuard Monitor v14.0 • <span class="text-slate-500">Dikembangkan oleh <span class="font-semibold text-slate-400">Rizky Rama Yendra</span></span></p>
       <p class="text-slate-700">Agent + Backend + Frontend terpadu • Data tersimpan lokal di SQLite</p>
     </footer>
   </main>
+
+  <!-- Toast notifikasi instan (v14) -->
+  <div id="toast-wrap" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-[60] flex flex-col items-center gap-2 pointer-events-none"></div>
 
   <!-- ===================== MODAL: AI COMMANDER ===================== -->
   <div id="ai-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
@@ -877,41 +912,70 @@
       </div>
 
       <div class="space-y-4 text-sm">
+        <!-- Auto-deteksi gateway (zero-config) -->
+        <div class="rounded-xl border border-slate-700/70 bg-slate-800/40 p-3">
+          <div class="flex items-center justify-between mb-1.5">
+            <span class="text-xs font-semibold text-slate-300">Deteksi Router Otomatis</span>
+            <button onclick="detectRouter()" id="btn-router-detect"
+              class="text-xs px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-semibold transition">
+              Deteksi
+            </button>
+          </div>
+          <div id="router-detect-info" class="text-[11px] text-slate-400 leading-relaxed">
+            Gateway, vendor MAC, dan port manajemen router dideteksi otomatis — tanpa input IP manual. Profil tersimpan per lokasi (gateway + MAC) dan berpindah otomatis saat ganti router.
+          </div>
+        </div>
+
         <!-- Mode pilihan -->
         <div class="grid grid-cols-2 gap-2">
           <label class="cursor-pointer">
             <input type="radio" name="router-mode" value="standard" class="peer sr-only" onchange="switchRouterMode('standard')" />
             <span class="block px-3 py-2.5 rounded-xl border border-slate-700 bg-slate-800/60 text-center text-xs font-semibold text-slate-300 peer-checked:border-emerald-500 peer-checked:bg-emerald-500/10 peer-checked:text-emerald-300 transition">
-              Router Standar<br/><span class="font-normal text-[10px] opacity-70">Huawei / ZTE / TP-Link</span>
+              Universal Multi-Router<br/><span class="font-normal text-[10px] opacity-70">Semua brand ISP</span>
             </span>
           </label>
           <label class="cursor-pointer">
             <input type="radio" name="router-mode" value="mikrotik" class="peer sr-only" onchange="switchRouterMode('mikrotik')" />
             <span class="block px-3 py-2.5 rounded-xl border border-slate-700 bg-slate-800/60 text-center text-xs font-semibold text-slate-300 peer-checked:border-sky-500 peer-checked:bg-sky-500/10 peer-checked:text-sky-300 transition">
-              MikroTik RouterOS<br/><span class="font-normal text-[10px] opacity-70">API Otomatis</span>
+              MikroTik RouterOS<br/><span class="font-normal text-[10px] opacity-70">API + SSH Otomatis</span>
             </span>
           </label>
         </div>
 
-        <!-- Mode Standar -->
+        <!-- Mode Universal Multi-Router -->
         <div id="router-standard-fields" class="space-y-3">
           <div>
-            <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wide mb-1.5">Gateway URL (Halaman Login Router)</label>
+            <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wide mb-1.5">Merek Router</label>
+            <select id="router-brand"
+              class="w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-slate-100 text-sm focus:outline-none focus:border-emerald-500">
+              <option value="auto">Auto-Deteksi</option>
+              <option value="tp-link">TP-Link</option>
+              <option value="huawei">Huawei</option>
+              <option value="zte">ZTE</option>
+              <option value="fiberhome">FiberHome</option>
+              <option value="asus">ASUS</option>
+              <option value="openwrt">OpenWrt</option>
+              <option value="ubiquiti">Ubiquiti</option>
+              <option value="isp">Router ISP / Umum</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wide mb-1.5">Gateway URL (Halaman Admin Router)</label>
             <input id="router-gw-url" type="text" placeholder="http://192.168.18.1"
               class="w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-slate-100 text-sm focus:outline-none focus:border-emerald-500" />
           </div>
           <button onclick="openRouterPage()"
             class="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-sm font-semibold transition text-white">
-            Buka Halaman Login Router
+            Buka Halaman Admin Router
           </button>
           <p class="text-[11px] text-slate-500 leading-relaxed">
-            Pada mode ini, tombol <b>Blokir</b> akan menyalin alamat MAC perangkat ke clipboard —
-            tempelkan di halaman admin router (menu DHCP Binding / Access Control / Parent Control)
-            untuk memblokirnya.
+            Mode Universal tidak memiliki API blokir otomatis — NetGuard memberikan
+            <b>panduan blokir per-merek</b> (MAC Filter / Access Control) saat Anda menekan Blokir.
+            Blokir tetap terkunci sampai sesi router diverifikasi.
           </p>
         </div>
 
-        <!-- Mode MikroTik -->
+        <!-- Mode MikroTik RouterOS -->
         <div id="router-mikrotik-fields" class="space-y-3 hidden">
           <div class="grid grid-cols-3 gap-2">
             <div class="col-span-2">
@@ -936,15 +1000,23 @@
               class="w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-slate-100 text-sm focus:outline-none focus:border-sky-500" />
             <p class="text-[11px] text-slate-500 mt-1">Simpan di netguard_settings.json (lokal, tidak diunggah)</p>
           </div>
-          <div id="mt-test-result" class="hidden text-xs rounded-lg px-3 py-2"></div>
-          <button onclick="testMikrotik()" id="btn-mt-test"
-            class="w-full py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-sm font-semibold transition text-white">
-            Tes Koneksi MikroTik
-          </button>
           <p class="text-[11px] text-slate-500 leading-relaxed">
             Aktifkan <b>IP → Services → api</b> di Winbox/Terminal MikroTik.
-            Tombol <b>Blokir</b> akan otomatis menambah firewall drop rule.
+            Blokir otomatis menambah firewall drop rule (MAC + IP).
           </p>
+        </div>
+
+        <!-- Verifikasi sesi router (guard fitur blokir) -->
+        <div class="rounded-xl border border-slate-700/70 bg-slate-800/40 p-3">
+          <div class="flex items-center justify-between gap-2">
+            <div class="text-[11px] text-slate-400">
+              <span id="router-session-label">Sesi router: belum diverifikasi</span>
+            </div>
+            <button onclick="verifyRouter()" id="btn-router-verify"
+              class="text-xs px-2.5 py-1 rounded-lg bg-violet-600 hover:bg-violet-500 text-white font-semibold transition whitespace-nowrap">
+              Hubungkan &amp; Verifikasi
+            </button>
+          </div>
         </div>
 
         <div id="router-result" class="hidden text-xs rounded-lg px-3 py-2"></div>
@@ -988,7 +1060,7 @@
         <svg class="w-8 h-8 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75 11.25 15 15 9.75m-3-7.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285Z"/></svg>
       </div>
       <h3 class="text-lg font-bold text-slate-100">NetGuard Monitor</h3>
-      <p class="text-xs text-emerald-400 font-semibold mt-0.5">v13.0 — Liquid Glass Command Center</p>
+      <p class="text-xs text-emerald-400 font-semibold mt-0.5">v14.0 — Liquid Glass Command Center</p>
       <p class="text-sm text-slate-400 mt-3 leading-relaxed">
         Aplikasi pemantauan keamanan &amp; diagnostik jaringan all-in-one:
         deteksi perangkat, ping router/ISP, IDS ARP spoofing &amp; SYN flood,
@@ -1053,6 +1125,20 @@
   </div>
 
 <script>
+  // ======================================================================
+  // Toast notifikasi instan (Bahasa Indonesia, tanpa emoji)
+  // ======================================================================
+  function toast(msg, isErr = false) {
+    const wrap = document.getElementById('toast-wrap');
+    if (!wrap) return;
+    const el = document.createElement('div');
+    el.className = 'ng-toast ' + (isErr ? 'err' : 'ok');
+    el.textContent = msg;
+    wrap.appendChild(el);
+    while (wrap.children.length > 3) wrap.removeChild(wrap.firstChild);
+    setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 280); }, 2600);
+  }
+
   // ======================================================================
   // State & WebSocket
   // ======================================================================
@@ -1152,6 +1238,19 @@
     renderSpeedHistory(state.speedtest_history || []);
     syncIntruderToggle(state.intruder_mode);
     syncMonitorBadge(state.monitoring);
+    syncAiQuotaBanner(state.ai_quota_exhausted);
+  }
+
+  let quotaBannerDismissed = false;
+  function syncAiQuotaBanner(exhausted) {
+    const el = document.getElementById('ai-quota-banner');
+    if (!el) return;
+    if (!exhausted) { quotaBannerDismissed = false; el.classList.add('hidden'); return; }
+    if (!quotaBannerDismissed) el.classList.remove('hidden');
+  }
+  function dismissQuotaBanner() {
+    quotaBannerDismissed = true;
+    document.getElementById('ai-quota-banner').classList.add('hidden');
   }
 
   // ======================================================================
@@ -1201,17 +1300,19 @@
     try {
       const res = await fetch('/api/system/cleanup', { method: 'POST' });
       const d = await res.json();
-      const total = (d.ping_pruned || 0) + (d.events_pruned || 0) + (d.alerts_pruned || 0);
-      out.textContent = `Cache dibersihkan: ${total} baris lama dihapus${d.vacuumed ? ', database dioptimalkan' : ''} (${d.db_size_mb ?? '--'} MB).`;
+      const total = (d.ping_pruned || 0) + (d.events_pruned || 0) + (d.alerts_pruned || 0) + (d.private_mac_pruned || 0);
+      out.textContent = `Maintenance selesai: ${total} baris/entri lama dihapus${d.vacuumed ? ', database dioptimalkan' : ''} (${d.db_size_mb ?? '--'} MB).`;
       out.classList.remove('hidden');
       out.classList.remove('text-red-400');
       out.classList.add('text-emerald-400');
+      toast('Maintenance database selesai');
     } catch (e) {
-      out.textContent = 'Gagal membersihkan cache.';
+      out.textContent = 'Gagal menjalankan maintenance.';
       out.classList.remove('hidden');
       out.classList.add('text-red-400');
+      toast('Maintenance gagal', true);
     } finally {
-      if (btn) { btn.disabled = false; btn.textContent = 'Bersihkan Cache'; }
+      if (btn) { btn.disabled = false; btn.textContent = 'Bersihkan Otomatis'; }
       setTimeout(() => out.classList.add('hidden'), 8000);
     }
   }
@@ -1244,6 +1345,23 @@
         body: JSON.stringify({ enabled }),
       });
     } catch (e) { console.warn('Gagal mengubah mode waspada', e); }
+  }
+
+  async function togglePrivateMac(enabled) {
+    try {
+      const res = await fetch('/api/settings/private-mac', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled }),
+      });
+      const d = await res.json();
+      toast(d.ok ? (enabled ? 'Alert Private MAC diaktifkan' : 'Alert Private MAC dinonaktifkan') : 'Gagal menyimpan', !d.ok);
+    } catch (e) { console.warn('Gagal mengubah sensitivitas Private MAC', e); }
+  }
+
+  function syncPrivateMacToggle(enabled) {
+    const el = document.getElementById('private-mac-toggle');
+    if (el && typeof enabled === 'boolean' && el.checked !== enabled) el.checked = enabled;
   }
 
   function beep() {
@@ -1405,7 +1523,9 @@
 
   function renderDeviceComposition(devices) {
     const counts = { router: 0, repeater: 0, phone: 0, pc: 0, tv: 0, cctv: 0, printer: 0, console: 0, iot: 0, other: 0 };
-    devices.forEach(d => {
+    // v14: komposisi dihitung ketat dari perangkat yang sedang Online
+    // agar total selalu cocok dengan kartu Perangkat Aktif.
+    devices.filter(d => d.is_online).forEach(d => {
       const t = d.device_type in counts ? d.device_type : 'other';
       counts[t]++;
     });
@@ -1635,6 +1755,7 @@
   }
   function checkPinLock() {
     fetch('/api/settings').then(r => r.json()).then(s => {
+      syncPrivateMacToggle(s.private_mac_alerts);
       if (s.pin_enabled && sessionStorage.getItem('ng_unlock') !== '1') {
         pinEntry = ''; renderPinDots();
         document.getElementById('pin-lock').classList.remove('hidden');
@@ -1681,16 +1802,16 @@
     try {
       const data = JSON.parse(await f.text());
       const devices = Array.isArray(data) ? data : (data.devices || []);
-      if (!devices.length) { alert('File backup tidak berisi data perangkat.'); return; }
+      if (!devices.length) { toast('File backup tidak berisi data perangkat', true); return; }
       if (!confirm(`Pulihkan ${devices.length} profil perangkat dari backup? Nama/alias tepercaya akan digabung.`)) return;
       const r = await fetch('/api/backup/restore', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ devices }),
       });
       const d = await r.json();
-      alert(d.ok ? `${d.restored} perangkat berhasil dipulihkan.` : `Gagal: ${d.error || 'tidak diketahui'}`);
+      toast(d.ok ? `${d.restored} perangkat berhasil dipulihkan` : `Gagal: ${d.error || 'tidak diketahui'}`, !d.ok);
     } catch (e) {
-      alert('File backup tidak valid: ' + e.message);
+      toast('File backup tidak valid: ' + e.message, true);
     } finally {
       input.value = '';
     }
@@ -1734,13 +1855,16 @@
 
   function deviceNameCell(d) {
     const displayName = d.alias || d.hostname || '';
+    const title = displayName || d.vendor || 'Perangkat';
+    // Vendor hanya ditampilkan bila tidak menduplikasi judul (fix audit v14)
+    const showVendor = d.vendor && d.vendor !== title && d.vendor !== displayName;
     return `<div class="min-w-0">
-      <div class="text-xs font-medium text-slate-200 truncate">${esc(displayName || d.vendor || 'Perangkat')}</div>
+      <div class="text-xs font-medium text-slate-200 truncate">${esc(title)}</div>
       ${d.alias && d.hostname ? `<div class="text-[10px] text-slate-500 truncate">host: ${esc(d.hostname)}</div>` : ''}
-      <div class="text-[10px] text-slate-500 truncate">${esc(d.vendor || '')}</div>
+      ${showVendor ? `<div class="text-[10px] text-slate-500 truncate">${esc(d.vendor)}</div>` : ''}
       ${d.os_hint ? `<div class="text-[10px] text-sky-400/90 truncate">${esc(d.os_hint)}</div>` : ''}
       ${durBadge(d)}
-      <div class="text-[10px] text-slate-500 font-mono truncate">${esc(d.mac || '')}</div>
+      <div class="text-[10px] text-slate-400 font-mono truncate">${esc(d.mac || '')}</div>
       <input class="alias-input w-full text-[11px] text-slate-300 mt-1 px-1 py-0.5 rounded"
              placeholder="Beri nama..." value="${esc(d.alias || '')}"
              onchange="saveAlias(${d.id}, this.value)" />
@@ -1751,8 +1875,11 @@
     const knownBtn = d.status === 'Perangkat Asing'
       ? `<button onclick="markKnown(${d.id})" class="text-[11px] px-2 py-1 rounded bg-sky-500/15 border border-sky-500/30 text-sky-300 hover:bg-sky-500/25 transition whitespace-nowrap">✓ Tandai Dikenal</button>`
       : '';
+    const wolBtn = d.device_type === 'pc'
+      ? `<button onclick="wolDevice(${d.id}, this)" class="text-[11px] px-2 py-1 rounded bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 hover:bg-indigo-500/25 transition whitespace-nowrap">Bangunkan</button>`
+      : '';
     return `<button onclick="pingDevice(${d.id}, this)" class="text-[11px] px-2 py-1 rounded bg-violet-500/15 border border-violet-500/30 text-violet-300 hover:bg-violet-500/25 transition whitespace-nowrap">Ping</button>
-      <button onclick="wolDevice(${d.id}, this)" class="text-[11px] px-2 py-1 rounded bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 hover:bg-indigo-500/25 transition whitespace-nowrap">Bangunkan</button>
+      ${wolBtn}
       <button onclick="auditDevice(${d.id}, this)" class="text-[11px] px-2 py-1 rounded bg-teal-500/15 border border-teal-500/30 text-teal-300 hover:bg-teal-500/25 transition whitespace-nowrap">Audit</button>
       ${d.device_type !== 'router'
         ? (d.is_blocked
@@ -1826,7 +1953,7 @@
               ${statusBadge(d)}
             </div>
             <div class="mt-1 text-xs font-medium text-slate-200 truncate">${esc(d.alias || d.hostname || d.vendor || 'Perangkat')}</div>
-            <div class="text-[10px] text-slate-500 font-mono truncate">${esc(d.mac || '')}${d.vendor ? ' • ' + esc(d.vendor) : ''}</div>
+            <div class="text-[10px] text-slate-400 font-mono truncate">${esc(d.mac || '')}${(d.vendor && d.vendor !== (d.alias || d.hostname || d.vendor || 'Perangkat')) ? ' • ' + esc(d.vendor) : ''}</div>
             ${d.os_hint ? `<div class="text-[10px] text-sky-400/90 truncate mt-0.5">${esc(d.os_hint)}</div>` : ''}
             <input class="alias-input w-full text-[11px] text-slate-300 mt-1.5 px-1.5 py-1 rounded bg-slate-900/60"
                    placeholder="Beri nama perangkat..." value="${esc(d.alias || '')}"
@@ -2056,14 +2183,15 @@
     log.innerHTML = events.map(e => {
       const join = e.event_type === 'join';
       const when = e.timestamp ? new Date(e.timestamp).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' }) : '';
-      const name = e.hostname || e.ip || 'Perangkat';
+      const name = e.hostname || 'Perangkat';
+      const showIp = e.ip && e.ip !== name;
       return `<div class="fade-in flex items-start gap-2.5 rounded-lg border px-3 py-2 text-sm ${join ? 'border-emerald-500/30 bg-emerald-500/5' : 'border-slate-700/60 bg-slate-800/40'}">
         <span class="mt-1 inline-block w-2 h-2 rounded-full ${join ? 'bg-emerald-400' : 'bg-slate-500'}"></span>
         <div class="flex-1 min-w-0">
           <p class="text-xs font-semibold ${join ? 'text-emerald-400' : 'text-slate-400'}">${join ? 'Bergabung ke WiFi' : 'Terputus dari WiFi'}</p>
-          <p class="text-xs text-slate-300 truncate">${esc(name)} <span class="font-mono text-slate-500">${esc(e.ip || '')}</span></p>
+          <p class="text-xs text-slate-300 truncate">${esc(name)}${showIp ? ` <span class="font-mono text-slate-400">${esc(e.ip)}</span>` : ''}</p>
         </div>
-        <span class="text-[10px] text-slate-500 font-mono whitespace-nowrap">${esc(when)}</span>
+        <span class="text-[10px] text-slate-400 font-mono whitespace-nowrap">${esc(when)}</span>
       </div>`;
     }).join('');
   }
@@ -2271,7 +2399,7 @@
       <div style="max-width:800px;margin:0 auto;font-size:12px;color:#0f172a">
         <div style="border-bottom:3px solid #059669;padding-bottom:10px;margin-bottom:14px">
           <h1 style="font-size:20px;margin:0">NetGuard Monitor — Laporan Audit Keamanan Jaringan</h1>
-          <p style="margin:4px 0 0;color:#475569">Dicetak: ${escH(now)} • Versi v13.0</p>
+          <p style="margin:4px 0 0;color:#475569">Dicetak: ${escH(now)} • Versi v14.0</p>
         </div>
         <table class="pr-table" style="margin-bottom:14px">
           <tr><th>Skor Kesehatan Jaringan</th><td><b>${escH(score)}</b></td>
@@ -2282,6 +2410,9 @@
               <th>Speedtest UL</th><td>${st.upload_mbps != null ? st.upload_mbps.toFixed(2)+' Mbps' : '-'}</td></tr>
           <tr><th>Speedtest Ping</th><td>${st.ping_ms != null ? Math.round(st.ping_ms)+' ms' : '-'}</td>
               <th>Mode Waspada</th><td>${(s.intruder_mode||{}).enabled ? 'AKTIF' : 'nonaktif'}</td></tr>
+          <tr><th>Perangkat Private MAC</th><td>${devices.filter(d=>d.is_private_mac).length}</td>
+              <th>Alert Private MAC</th><td>${s.settings && s.settings.private_mac_alerts === false ? 'nonaktif' : 'aktif'}</td></tr>
+          <tr><th>Kuota AI</th><td colspan="3">${s.ai_quota_exhausted ? 'Habis — Local Expert Engine aktif' : 'Normal'}</td></tr>
         </table>
         <h2 style="font-size:14px;margin:12px 0 6px">Telemetri Target Jaringan</h2>
         <table class="pr-table"><tr><th>Target</th><th>IP</th><th>Latency</th><th>Packet Loss</th></tr>${targetRows || '<tr><td colspan="4">Belum ada data</td></tr>'}</table>
@@ -2291,7 +2422,7 @@
         <table class="pr-table"><tr><th>Waktu</th><th>Event</th><th>Nama</th><th>IP</th></tr>${eventRows || '<tr><td colspan="4">Belum ada data</td></tr>'}</table>
         <h2 style="font-size:14px;margin:14px 0 6px">Log Keamanan Terkini</h2>
         <table class="pr-table"><tr><th>Waktu</th><th>Judul</th><th>Severity</th><th>Deskripsi</th></tr>${alertRows || '<tr><td colspan="4">Belum ada peringatan</td></tr>'}</table>
-        <p style="margin-top:16px;color:#64748b;font-size:10px">Generated by NetGuard Monitor v13.0 • Dikembangkan oleh Rizky Rama Yendra</p>
+        <p style="margin-top:16px;color:#64748b;font-size:10px">Generated by NetGuard Monitor v14.0 • Dikembangkan oleh Rizky Rama Yendra</p>
       </div>`;
 
     setTimeout(() => { window.print(); if (btn) btn.disabled = false; }, 150);
@@ -2309,12 +2440,18 @@
     try {
       const res = await fetch('/api/speedtest', { method: 'POST' });
       const data = await res.json();
-      if (data.result) renderSpeedtest({ ...data.result, timestamp: new Date().toISOString() });
-      else renderSpeedtest({ ok: false, error: data.error || 'Speedtest gagal' });
+      if (data.result) {
+        renderSpeedtest({ ...data.result, timestamp: new Date().toISOString() });
+        toast('Speedtest selesai');
+      } else {
+        renderSpeedtest({ ok: false, error: data.error || 'Speedtest gagal' });
+        toast(data.error || 'Speedtest gagal', true);
+      }
     } catch (e) {
       console.warn(e);
       document.getElementById('speedtest-result').innerHTML =
         '<p class="text-red-400">Koneksi ke server terputus saat speedtest.</p>';
+      toast('Speedtest gagal: koneksi terputus', true);
     } finally {
       speedtestRunning = false;
       btn.disabled = false;
@@ -2330,7 +2467,8 @@
     prog.classList.remove('hidden');
     try {
       await fetch('/api/scan', { method: 'POST' });
-    } catch (e) { console.warn(e); }
+      toast('Pemindaian jaringan dimulai');
+    } catch (e) { console.warn(e); toast('Gagal memulai pemindaian', true); }
     setTimeout(() => {
       btn.disabled = false;
       btn.textContent = 'Scan Ulang Jaringan';
@@ -2339,8 +2477,25 @@
   }
 
   // ======================================================================
-  // Tema Terang/Gelap
+  // Tema Terang/Gelap/Otomatis (v14: Light default + ikut preferensi OS)
   // ======================================================================
+  let themeMode = 'auto'; // 'auto' | 'light' | 'dark'
+
+  function systemTheme() {
+    return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  }
+
+  function resolveTheme() {
+    return themeMode === 'auto' ? systemTheme() : themeMode;
+  }
+
+  function updateThemeBtn() {
+    const btn = document.getElementById('theme-toggle');
+    if (!btn) return;
+    const labels = { auto: 'Otomatis (Ikuti Perangkat)', light: 'Terang', dark: 'Gelap' };
+    btn.title = `Tema: ${labels[themeMode] || 'Otomatis'} — klik untuk ganti`;
+  }
+
   function applyTheme(theme, save = true) {
     const root = document.documentElement;
     const light = theme === 'light';
@@ -2348,27 +2503,30 @@
     document.getElementById('icon-sun').classList.toggle('hidden', !light);
     document.getElementById('icon-moon').classList.toggle('hidden', light);
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', light ? '#f1f5f9' : '#0f172a');
-    if (save) { try { localStorage.setItem('ng-theme', theme); } catch (e) {} }
+    if (meta) meta.setAttribute('content', light ? '#f8fafc' : '#08090a');
     applyChartTheme(light);
     applyDonutTheme(light);
   }
 
+  function applyThemeMode(mode, save = true) {
+    themeMode = ['auto', 'light', 'dark'].includes(mode) ? mode : 'auto';
+    applyTheme(resolveTheme(), false);
+    updateThemeBtn();
+    if (save) { try { localStorage.setItem('ng-theme-mode', themeMode); } catch (e) {} }
+  }
+
   function toggleTheme() {
-    const isLight = document.documentElement.classList.contains('light');
-    applyTheme(isLight ? 'dark' : 'light', true); // pilihan manual disimpan
+    // Siklus: Otomatis -> Terang -> Gelap -> Otomatis
+    const order = ['auto', 'light', 'dark'];
+    const next = order[(order.indexOf(themeMode) + 1) % order.length];
+    applyThemeMode(next, true);
   }
 
-  function systemTheme() {
-    return window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
-  }
-
-  // Ikuti preferensi sistem hanya jika user belum pernah memilih manual
-  window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => {
-    let saved = null;
-    try { saved = localStorage.getItem('ng-theme'); } catch (e) {}
-    if (!saved) applyTheme(systemTheme(), false);
-  });
+  // Ikuti preferensi OS hanya saat mode Otomatis
+  const _schemeMQ = window.matchMedia('(prefers-color-scheme: dark)');
+  const _onSchemeChange = () => { if (themeMode === 'auto') applyTheme(resolveTheme(), false); };
+  if (_schemeMQ.addEventListener) _schemeMQ.addEventListener('change', _onSchemeChange);
+  else if (_schemeMQ.addListener) _schemeMQ.addListener(_onSchemeChange);
 
   function applyChartTheme(light) {
     if (!chart) return;
@@ -2424,29 +2582,103 @@
       routerMode = s.router_mode || 'standard';
       document.querySelector(`input[name="router-mode"][value="${routerMode}"]`).checked = true;
       switchRouterMode(routerMode);
+      const brandSel = document.getElementById('router-brand');
+      if (brandSel) brandSel.value = s.router_brand || 'auto';
       document.getElementById('router-gw-url').value = s.router_url || '';
       document.getElementById('mt-ip').value = s.router_ip || '';
       document.getElementById('mt-port').value = s.router_api_port || 8728;
       document.getElementById('mt-user').value = s.router_username || '';
       document.getElementById('mt-pass').value = s.router_password || '';
+      refreshRouterSession();
     } catch (e) { console.warn('Gagal memuat pengaturan router', e); }
   }
 
   function openRouterPage() {
     const url = document.getElementById('router-gw-url').value.trim();
     if (url) window.open(url, '_blank');
-    else alert('Isi Gateway URL terlebih dahulu.');
+    else toast('Isi Gateway URL terlebih dahulu', true);
   }
 
-  async function saveRouter() {
+  async function detectRouter() {
+    const btn = document.getElementById('btn-router-detect');
+    const info = document.getElementById('router-detect-info');
+    btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>';
+    info.innerHTML = 'Mendeteksi gateway & port manajemen...';
+    try {
+      const d = await (await fetch('/api/router/detect')).json();
+      if (!d.ok) {
+        info.innerHTML = '<span class="text-red-400">Gagal mendeteksi gateway. Periksa koneksi LAN.</span>';
+        return;
+      }
+      const ports = (d.ports || []).filter(p => p.open)
+        .map(p => `${p.port} (${p.name})`).join(', ') || 'tidak ada port manajemen terbuka';
+      info.innerHTML =
+        `<div>Gateway: <b class="text-slate-200 font-mono">${esc(d.gateway_ip)}</b>` +
+        (d.gateway_mac ? ` • MAC: <span class="font-mono">${esc(d.gateway_mac)}</span>` : '') +
+        (d.gateway_vendor ? ` • ${esc(d.gateway_vendor)}` : '') + '</div>' +
+        `<div>Port terbuka: ${esc(ports)}</div>` +
+        `<div>Saran mode: <b class="text-emerald-400">${d.suggested_mode === 'mikrotik' ? 'MikroTik RouterOS' : 'Universal Multi-Router'}</b></div>`;
+      // Auto-isi field sesuai mode tersuggestion
+      if (d.gateway_ip) {
+        document.getElementById('router-gw-url').value = `http://${d.gateway_ip}`;
+        document.getElementById('mt-ip').value = d.gateway_ip;
+        const apiPort = (d.ports || []).find(p => p.port === 8728 && p.open);
+        if (apiPort) document.getElementById('mt-port').value = 8728;
+        else {
+          const alt = (d.ports || []).find(p => (p.port === 8729 || p.port === 8291) && p.open);
+          if (alt) document.getElementById('mt-port').value = alt.port;
+        }
+      }
+      toast('Router terdeteksi');
+    } catch (e) {
+      info.innerHTML = '<span class="text-red-400">Gagal menghubungi server.</span>';
+    } finally {
+      btn.disabled = false; btn.textContent = 'Deteksi';
+    }
+  }
+
+  async function refreshRouterSession() {
+    try {
+      const s = await (await fetch('/api/router/session')).json();
+      const label = document.getElementById('router-session-label');
+      if (s.verified) {
+        label.innerHTML = `<span class="text-emerald-400 font-semibold">Sesi aktif</span> — ${esc(s.identity || s.mode)} • gateway ${esc(s.gateway_ip || '-')} • berlaku 30 menit`;
+      } else {
+        label.innerHTML = '<span class="text-amber-400 font-semibold">Sesi belum diverifikasi</span> — fitur Blokir terkunci sampai router dihubungkan.';
+      }
+    } catch (e) {}
+  }
+
+  async function verifyRouter() {
+    const btn = document.getElementById('btn-router-verify');
+    btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>';
+    try {
+      // Simpan dulu agar verifikasi memakai kredensial terbaru
+      await saveRouter(true);
+      const res = await fetch('/api/router/verify', { method: 'POST' });
+      const data = await res.json();
+      showRouterResult(data.ok, data.message || (data.ok ? 'Sesi terverifikasi.' : 'Verifikasi gagal.'));
+      refreshRouterSession();
+      if (data.ok) toast('Router terhubung & terverifikasi');
+    } catch (e) {
+      showRouterResult(false, 'Gagal menghubungi server.');
+    } finally {
+      btn.disabled = false; btn.textContent = 'Hubungkan & Verifikasi';
+    }
+  }
+
+  async function saveRouter(silent = false) {
     const btn = document.getElementById('btn-router-save');
-    btn.disabled = true; btn.textContent = 'Menyimpan...';
+    if (!silent) {
+      btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Menyimpan...';
+    }
     try {
       const res = await fetch('/api/settings/router', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           mode: routerMode,
+          brand: document.getElementById('router-brand').value,
           gateway_url: document.getElementById('router-gw-url').value,
           router_ip: document.getElementById('mt-ip').value,
           api_port: parseInt(document.getElementById('mt-port').value, 10) || 8728,
@@ -2455,33 +2687,18 @@
         }),
       });
       const data = await res.json();
-      showRouterResult(data.ok, data.ok
-        ? (data.mikrotik_configured ? 'Pengaturan MikroTik tersimpan & siap digunakan.' : 'Pengaturan router tersimpan.')
-        : 'Gagal menyimpan.');
+      if (!silent) {
+        showRouterResult(data.ok, data.ok
+          ? (data.mikrotik_configured ? 'Pengaturan MikroTik tersimpan & siap digunakan.' : 'Pengaturan router tersimpan sebagai profil lokasi ini.')
+          : 'Gagal menyimpan.');
+        if (data.ok) toast('Pengaturan router disimpan');
+      }
+      return data;
     } catch (e) {
-      showRouterResult(false, 'Koneksi ke server gagal.');
+      if (!silent) showRouterResult(false, 'Koneksi ke server gagal.');
+      return { ok: false };
     } finally {
-      btn.disabled = false; btn.textContent = 'Simpan Pengaturan Router';
-    }
-  }
-
-  async function testMikrotik() {
-    // Simpan dulu agar tes memakai kredensial terbaru
-    await saveRouter();
-    const btn = document.getElementById('btn-mt-test');
-    btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Menguji...';
-    const el = document.getElementById('mt-test-result');
-    el.classList.remove('hidden');
-    try {
-      const res = await fetch('/api/settings/router/test', { method: 'POST' });
-      const data = await res.json();
-      el.className = 'text-xs rounded-lg px-3 py-2 ' + (data.ok ? 'bg-emerald-500/10 text-emerald-300' : 'bg-red-500/10 text-red-300');
-      el.textContent = (data.ok ? '' : '') + (data.message || '');
-    } catch (e) {
-      el.className = 'text-xs rounded-lg px-3 py-2 bg-red-500/10 text-red-300';
-      el.textContent = 'Gagal menghubungi server.';
-    } finally {
-      btn.disabled = false; btn.textContent = 'Tes Koneksi MikroTik';
+      if (!silent) { btn.disabled = false; btn.textContent = 'Simpan Pengaturan Router'; }
     }
   }
 
@@ -2503,14 +2720,27 @@
       const res = await fetch(`/api/devices/${id}/block`, { method: 'POST' });
       const data = await res.json();
       const body = document.getElementById('block-body');
-      if (data.mode === 'standard' && data.ok) {
+      if (data.code === 'router_locked' || (!data.ok && /terkunci|Router/.test(data.error || ''))) {
+        body.innerHTML = `
+          <div class="rounded-lg bg-amber-500/10 border border-amber-500/30 px-3 py-2.5 text-xs text-amber-300">
+            ${esc(data.error || 'Fitur blokir terkunci.')}
+          </div>
+          <button onclick="closeBlockModal(); openRouterModal()"
+            class="w-full py-2 rounded-lg bg-violet-600 hover:bg-violet-500 text-sm font-semibold transition text-white">
+            Buka Pengaturan Router
+          </button>`;
+      } else if (data.mode === 'universal_manual' && data.ok) {
+        body.innerHTML = `
+          <div class="rounded-lg bg-sky-500/10 border border-sky-500/30 px-3 py-2.5 text-xs text-sky-300 whitespace-pre-line">${esc(data.message || '')}</div>
+          ${data.router_url ? `<button onclick="window.open('${esc(data.router_url)}','_blank')" class="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-sm font-semibold transition text-white">Buka Halaman Admin Router</button>` : ''}`;
+      } else if (data.mode === 'standard' && data.ok) {
         // Salin MAC ke clipboard untuk mode router standar
         if (data.mac && navigator.clipboard) {
           try { await navigator.clipboard.writeText(data.mac); } catch (e) {}
         }
         body.innerHTML = `
           <div class="rounded-lg bg-sky-500/10 border border-sky-500/30 px-3 py-2.5 text-xs text-sky-300">
-            Mode <b>Router Standar</b> — blokir manual via halaman admin router.
+            Mode <b>Universal Multi-Router</b> — blokir manual via halaman admin router.
           </div>
           <div>
             <p class="text-xs text-slate-400 mb-1">Alamat MAC perangkat (sudah disalin ke clipboard):</p>
@@ -2771,12 +3001,18 @@
     navigator.serviceWorker.register('/static/sw.js').catch(() => {});
   }
 
-  // Terapkan tema: Light default mengikuti prefers-color-scheme;
-  // pilihan manual user (localStorage) selalu diutamakan.
+  // Terapkan tema: default Terang / Otomatis ikut preferensi OS (v14).
+  // Migrasi: 'ng-theme-mode' baru; fallback 'ng-theme' lama ('light'/'dark').
   try {
-    const saved = localStorage.getItem('ng-theme');
-    applyTheme(saved || systemTheme(), !!saved);
-  } catch (e) { applyTheme('light', false); }
+    let mode = localStorage.getItem('ng-theme-mode');
+    if (!mode) {
+      const legacy = localStorage.getItem('ng-theme');
+      mode = (legacy === 'dark' || legacy === 'light') ? legacy : 'auto';
+    }
+    themeMode = mode;
+  } catch (e) { themeMode = 'auto'; }
+  applyTheme(resolveTheme(), false);
+  updateThemeBtn();
 
   switchTab(1);
   checkPinLock();

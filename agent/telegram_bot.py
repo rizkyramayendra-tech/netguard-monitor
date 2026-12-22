@@ -154,7 +154,7 @@ class TelegramBot:
     def alert_unknown_device(self, ip: str, mac: str, vendor: str) -> bool:
         """Alert ketika perangkat asing baru terdeteksi."""
         return self.send_message(
-            "🚨 <b>PERINGATAN: Perangkat Asing Terdeteksi!</b>\n\n"
+            "<b>PERINGATAN: Perangkat Asing Terdeteksi!</b>\n\n"
             f"• IP: <code>{ip}</code>\n"
             f"• MAC: <code>{mac}</code>\n"
             f"• Vendor: {vendor or 'Tidak diketahui'}\n\n"
@@ -165,7 +165,7 @@ class TelegramBot:
     def alert_internet_down(self, root_cause: str, detail: str) -> bool:
         """Alert ketika koneksi internet terputus."""
         return self.send_message(
-            "🌐 <b>INTERNET TERPUTUS!</b>\n\n"
+            "<b>INTERNET TERPUTUS!</b>\n\n"
             f"• Diagnosis: <b>{root_cause}</b>\n"
             f"• Detail: {detail}\n\n"
             "NetGuard Monitor terus memantau pemulihan koneksi."
@@ -174,13 +174,13 @@ class TelegramBot:
     def alert_internet_restored(self) -> bool:
         """Alert ketika koneksi internet pulih."""
         return self.send_message(
-            "✅ <b>Koneksi Internet Pulih!</b>\n\n"
+            "<b>Koneksi Internet Pulih!</b>\n\n"
             "Jaringan kembali normal. Semua target monitoring terjangkau."
         )
 
     def alert_security(self, title: str, description: str, severity: str = "high") -> bool:
         """Alert generik untuk temuan keamanan (IDS)."""
-        emoji = "🔴" if severity == "critical" else "🟠"
+        emoji = "" if severity == "critical" else ""
         return self.send_message(
             f"{emoji} <b>PERINGATAN KEAMANAN [{severity.upper()}]</b>\n\n"
             f"• {title}\n"
@@ -215,6 +215,10 @@ class TelegramBot:
 
     def stop(self) -> None:
         self._running = False
+
+    def is_running(self) -> bool:
+        """True bila thread polling sedang aktif."""
+        return bool(self._running and self._thread and self._thread.is_alive())
 
     def _poll_loop(self) -> None:
         """Loop long polling getUpdates."""
@@ -255,23 +259,23 @@ class TelegramBot:
     # Inline Keyboard /menu
     # -----------------------------------------------------------------
     _MENU_CATEGORIES = {
-        "mon": ("📊 Pemantauan", [
-            ("📊 Status", "c:/status"), ("📱 Perangkat", "c:/devices"),
-            ("🗺️ Topologi", "c:/top"), ("📋 Riwayat", "c:/history"),
-            ("📊 Laporan", "c:/report"),
+        "mon": ("Pemantauan", [
+            ("Status", "c:/status"), ("Perangkat", "c:/devices"),
+            ("Topologi", "c:/top"), ("Riwayat", "c:/history"),
+            ("Laporan", "c:/report"),
         ]),
-        "sec": ("🛡️ Keamanan", [
-            ("⚠️ Perangkat Asing", "c:/unknown"), ("🚨 Mode Intruder", "c:/intruder"),
-            ("🔍 Audit Port", "c:/audit"), ("✅ Tandai Dikenal", "c:/trust"),
+        "sec": ("Keamanan", [
+            ("Perangkat Asing", "c:/unknown"), ("Mode Intruder", "c:/intruder"),
+            ("Audit Port", "c:/audit"), ("Tandai Dikenal", "c:/trust"),
         ]),
-        "diag": ("⚡ Diagnostik", [
-            ("📶 Ping IP", "c:/ping"), ("🔄 Scan Ulang", "c:/scan"),
-            ("⚡ Speedtest", "c:/speedtest"), ("🌙 Bangunkan", "c:/wake"),
+        "diag": ("Diagnostik", [
+            ("Ping IP", "c:/ping"), ("Scan Ulang", "c:/scan"),
+            ("Speedtest", "c:/speedtest"), ("Bangunkan", "c:/wake"),
         ]),
-        "ctl": ("⚙️ Kontrol Server", [
-            ("⛔ Blokir IP", "c:/block"), ("🔓 Buka Blokir", "c:/unblock"),
-            ("🧹 Cleanup DB", "c:/cleanup"), ("⏸ Monitor", "c:/monitor"),
-            ("🛑 Shutdown", "c:/shutdown"),
+        "ctl": ("Kontrol Server", [
+            ("Blokir IP", "c:/block"), ("Buka Blokir", "c:/unblock"),
+            ("Cleanup DB", "c:/cleanup"), ("Monitor", "c:/monitor"),
+            ("Shutdown", "c:/shutdown"),
         ]),
         "ai": ("AI System Doctor", [
             ("AI System Doctor", "c:/doctor"), ("AI Commander", "c:/ai"),
@@ -280,12 +284,12 @@ class TelegramBot:
 
     def _main_menu_markup(self) -> Dict:
         return {"inline_keyboard": [
-            [{"text": "📊 Pemantauan", "callback_data": "m:mon"},
-             {"text": "🛡️ Keamanan", "callback_data": "m:sec"}],
-            [{"text": "⚡ Diagnostik", "callback_data": "m:diag"},
-             {"text": "⚙️ Kontrol Server", "callback_data": "m:ctl"}],
+            [{"text": "Pemantauan", "callback_data": "m:mon"},
+             {"text": "Keamanan", "callback_data": "m:sec"}],
+            [{"text": "Diagnostik", "callback_data": "m:diag"},
+             {"text": "Kontrol Server", "callback_data": "m:ctl"}],
             [{"text": "AI System Doctor", "callback_data": "m:ai"}],
-            [{"text": "❓ Bantuan (/help)", "callback_data": "c:/help"}],
+            [{"text": "Bantuan (/help)", "callback_data": "c:/help"}],
         ]}
 
     def _submenu_markup(self, cat: str) -> Dict:
@@ -294,13 +298,13 @@ class TelegramBot:
             [{"text": text, "callback_data": cb} for text, cb in buttons[i:i + 2]]
             for i in range(0, len(buttons), 2)
         ]
-        rows.append([{"text": "⬅️ Menu Utama", "callback_data": "home"}])
+        rows.append([{"text": "Menu Utama", "callback_data": "home"}])
         return {"inline_keyboard": rows}
 
     def _send_main_menu(self, chat_id: str) -> bool:
         return self._reply_markup(
             chat_id,
-            "🤖 <b>NetGuard Monitor — Panel Kontrol</b>\n\n"
+            "<b>NetGuard Monitor — Panel Kontrol</b>\n\n"
             "Pilih kategori perintah di bawah, atau ketik /help untuk daftar lengkap.",
             self._main_menu_markup(),
         )
@@ -369,7 +373,7 @@ class TelegramBot:
         elif command == "/help":
             self._reply(
                 chat_id,
-                "🤖 <b>NetGuard Monitor Bot</b>\n\n"
+                "<b>NetGuard Monitor Bot</b>\n\n"
                 "Ketik /menu untuk panel tombol interaktif.\n\n"
                 "Perintah yang tersedia:\n"
                 "• /menu - Panel kontrol inline keyboard\n"
@@ -407,7 +411,7 @@ class TelegramBot:
             arg = args[0].lower() if args else ""
             self._reply(chat_id, self.on_intruder(arg))
         elif command == "/scan":
-            self._reply(chat_id, "🔍 Memindai ulang jaringan, harap tunggu...")
+            self._reply(chat_id, " Memindai ulang jaringan, harap tunggu...")
             threading.Thread(
                 target=lambda: self._reply(chat_id, self.on_scan()),
                 daemon=True,
@@ -417,7 +421,7 @@ class TelegramBot:
             if not ip:
                 self._reply(chat_id, "Format: /ping <alamat-ip>\nContoh: /ping 192.168.18.1")
             else:
-                self._reply(chat_id, f"📶 Mem-ping <code>{ip}</code>, harap tunggu...")
+                self._reply(chat_id, f" Mem-ping <code>{ip}</code>, harap tunggu...")
                 threading.Thread(
                     target=lambda ip=ip: self._reply(chat_id, self.on_ping(ip)),
                     daemon=True,
@@ -425,7 +429,7 @@ class TelegramBot:
         elif command == "/history":
             self._reply(chat_id, self.on_history())
         elif command == "/report":
-            self._reply(chat_id, "📊 Menyusun laporan ringkas, harap tunggu...")
+            self._reply(chat_id, " Menyusun laporan ringkas, harap tunggu...")
             threading.Thread(
                 target=lambda: self._reply(chat_id, self.on_report()),
                 daemon=True,
@@ -440,7 +444,7 @@ class TelegramBot:
             if not ip:
                 self._reply(chat_id, "Format: /block <alamat-ip>\nContoh: /block 192.168.18.50")
             else:
-                self._reply(chat_id, f"⏳ Memproses blokir <code>{ip}</code>...")
+                self._reply(chat_id, f" Memproses blokir <code>{ip}</code>...")
                 threading.Thread(
                     target=lambda ip=ip: self._reply(chat_id, self.on_block(ip)),
                     daemon=True,
@@ -450,7 +454,7 @@ class TelegramBot:
             if not ip:
                 self._reply(chat_id, "Format: /unblock <alamat-ip>\nContoh: /unblock 192.168.18.50")
             else:
-                self._reply(chat_id, f"⏳ Memproses buka blokir <code>{ip}</code>...")
+                self._reply(chat_id, f" Memproses buka blokir <code>{ip}</code>...")
                 threading.Thread(
                     target=lambda ip=ip: self._reply(chat_id, self.on_unblock(ip)),
                     daemon=True,
@@ -473,7 +477,7 @@ class TelegramBot:
             else:
                 self._reply(chat_id, self.on_trust(arg))
         elif command == "/alias":
-            self._reply(chat_id, self.on_alias(" ".join(args)))
+            self._reply(chat_id, self.on_alias("".join(args)))
         elif command == "/wake":
             ip = args[0] if args else ""
             if not ip:
@@ -484,20 +488,20 @@ class TelegramBot:
                     daemon=True,
                 ).start()
         elif command == "/cleanup":
-            self._reply(chat_id, "🧹 Membersihkan database, harap tunggu...")
+            self._reply(chat_id, " Membersihkan database, harap tunggu...")
             threading.Thread(
                 target=lambda: self._reply(chat_id, self.on_cleanup()),
                 daemon=True,
             ).start()
         elif command == "/speedtest":
-            self._reply(chat_id, "⏳ Menjalankan speedtest, harap tunggu...")
+            self._reply(chat_id, " Menjalankan speedtest, harap tunggu...")
             # Jalankan di thread terpisah agar polling tidak terblokir
             threading.Thread(
                 target=lambda: self._reply(chat_id, self.on_speedtest()),
                 daemon=True,
             ).start()
         elif command == "/doctor":
-            self._reply(chat_id, "🩺 Menjalankan AI System Doctor, harap tunggu...")
+            self._reply(chat_id, " Menjalankan AI System Doctor, harap tunggu...")
             threading.Thread(
                 target=lambda: self._reply(chat_id, self.on_doctor()),
                 daemon=True,
@@ -519,7 +523,7 @@ class TelegramBot:
                     "wake_device, system_doctor.",
                 )
             else:
-                self._reply(chat_id, "🤖 AI Commander memproses perintah...")
+                self._reply(chat_id, " AI Commander memproses perintah...")
                 threading.Thread(
                     target=lambda i=instruction: self._reply(chat_id, self.on_ai(i)),
                     daemon=True,

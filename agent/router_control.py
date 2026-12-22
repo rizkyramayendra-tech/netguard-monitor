@@ -1,24 +1,295 @@
-"""Kontrol router: MikroTik RouterOS API & mode router standar.
+"""Kontrol router: MikroTik RouterOS API, SSH info & mode router universal.
 
-Mendukung dua mode:
-    1. Router Standar (Web Admin) -> backend hanya menyiapkan data;
-       frontend membuka halaman login router & menyalin MAC.
-    2. MikroTik RouterOS API -> koneksi TCP ke port API (default 8728)
-       untuk menambah aturan firewall drop secara otomatis.
+Mode yang didukung (v14):
+    1. Router Standar / Universal — brand apapun (TP-Link, Huawei, ZTE,
+       FiberHome, Asus, OpenWrt, Ubiquiti, ISP). Tidak ada API publik,
+       jadi blokir bersifat panduan manual via halaman admin router.
+    2. MikroTik RouterOS — API TCP (default 8728/8729) untuk rule
+       firewall drop otomatis + info SSH (port 22).
 
-Implementasi API RouterOS memakai protokol sentence sederhana
-(length-prefixed words) tanpa dependensi eksternal.
+Blokir hanya boleh berjalan saat ada sesi router terverifikasi yang
+cocok dengan gateway aktif (lihat router_control.session_status).
 """
 
 import hashlib
+import json
 import logging
 import socket
-from typing import List, Optional, Tuple
+import time
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
 
 logger = logging.getLogger("netguard.router")
 
 DEFAULT_API_PORT = 8728
 _TIMEOUT = 6.0
+
+# Port manajemen yang di-probe saat auto-deteksi router
+_MANAGE_PORTS = (8728, 8729, 22, 80, 443, 8291)
+_PORT_NAMES = {
+    8728: "MikroTik API", 8729: "MikroTik API-SSL", 22: "SSH",
+    80: "Web Admin (HTTP)", 443: "Web Admin (HTTPS)", 8291: "Winbox",
+}
+
+# Brand router universal untuk Mode Universal Multi-Router
+ROUTER_BRANDS = {
+    "auto": "Auto-Deteksi",
+    "tp-link": "TP-Link",
+    "huawei": "Huawei",
+    "zte": "ZTE",
+    "fiberhome": "FiberHome",
+    "asus": "ASUS",
+    "openwrt": "OpenWrt",
+    "ubiquiti": "Ubiquiti",
+    "isp": "Router ISP / Umum",
+}
+
+# Petunjuk blokir manual per brand (Mode Universal — tanpa API)
+_BRAND_BLOCK_GUIDE = {
+    "tp-link": "Buka http://{ip} > Advanced > Security > Access Control > IP & MAC Binding, atau akses Control > HomeCare > Parental Controls untuk blokir per perangkat.",
+    "huawei": "Buka http://{ip} > Advanced Settings > WLAN Settings > MAC Filter, atau Security > Access Control untuk memblokir MAC.",
+    "zte": "Buka http://{ip} > Network > WLAN > MAC Filter / Access Control untuk memblokir perangkat.",
+    "fiberhome": "Buka http://{ip} > Network > WLAN > Wireless MAC Filter untuk memblokir perangkat.",
+    "asus": "Buka http://{ip} > Advanced Settings > Wireless > Wireless MAC Filter, set ke Enable.",
+    "openwrt": "Buka http://{ip} > Network > Wireless > Wireless MAC Filter (luci) atau edit /etc/config/wireless.",
+    "ubiquiti": "Buka UniFi Controller > Clients > pilih perangkat > Block (pengaturan blokir ada di controller, bukan halaman router).",
+    "isp": "Buka halaman admin router (http://{ip} atau gateway dari label modem) > cari menu MAC Filter / Access Control / Parent Control.",
+    "auto": "Buka http://{ip} > cari menu MAC Filter / Access Control / Parent Control / Device Blocklist di firmware router Anda.",
+}
+
+
+def _probe_tcp(ip: str, port: int, timeout: float = 0.6) -> bool:
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.settimeout(timeout)
+            return sock.connect_ex((ip, port)) == 0
+    except OSError:
+        return False
+
+
+def detect_gateway_info() -> Dict:
+    """Deteksi gateway aktif + MAC vendor + port manajemen terbuka.
+
+    Dipakai endpoint /api/router/detect — zero-config, tanpa input user.
+    """
+    out: Dict = {"ok": False, "gateway_ip": "", "gateway_mac": "", "ports": []}
+    try:
+        from agent import scanner as _scanner
+
+        gw = _scanner.detect_gateway() or ""
+        if not gw:
+            return out
+        out["gateway_ip"] = gw
+        try:
+            out["gateway_mac"] = (_scanner._get_arp_cache_mac(gw) or "").upper()
+        except Exception:
+            out["gateway_mac"] = ""
+        try:
+            out["gateway_vendor"] = _scanner.mac_vendor(out["gateway_mac"]) \
+                if out["gateway_mac"] else ""
+        except Exception:
+            out["gateway_vendor"] = ""
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=len(_MANAGE_PORTS)) as pool:
+            open_flags = list(pool.map(lambda p: _probe_tcp(gw, p), _MANAGE_PORTS))
+        out["ports"] = [
+            {"port": p, "name": _PORT_NAMES[p], "open": ok}
+            for p, ok in zip(_MANAGE_PORTS, open_flags)
+        ]
+        open_ports = {p["port"] for p in out["ports"] if p["open"]}
+        if 8728 in open_ports or 8729 in open_ports:
+            out["suggested_mode"] = "mikrotik"
+        elif open_ports & {22, 80, 443, 8291}:
+            out["suggested_mode"] = "universal"
+        else:
+            out["suggested_mode"] = "universal"
+        out["ok"] = True
+    except Exception as exc:
+        logger.warning("Deteksi router gagal: %s", exc)
+        out["error"] = str(exc)
+    return out
+
+
+def _profile_key(gateway_ip: str, gateway_mac: str = "") -> str:
+    """Kunci profil router multi-lokasi: gateway_ip + 3 oktet pertama MAC."""
+    mac_part = (gateway_mac or "").upper().replace(":", "")[:6]
+    return f"{gateway_ip}|{mac_part}"
+
+
+def load_profile(settings: dict, gateway_ip: str = "", gateway_mac: str = "") -> Optional[Dict]:
+    """Ambil profil router tersimpan untuk gateway aktif (multi-lokasi)."""
+    profiles = settings.get("router_profiles") or {}
+    if not isinstance(profiles, dict):
+        return None
+    key = _profile_key(gateway_ip, gateway_mac)
+    prof = profiles.get(key)
+    if prof:
+        return dict(prof)
+    # Fallback: profil lama (single) jika gateway cocok atau belum ada profil
+    if settings.get("router_ip") == gateway_ip and gateway_ip:
+        return {
+            "mode": settings.get("router_mode", "standard"),
+            "brand": settings.get("router_brand", "auto"),
+            "url": settings.get("router_url", ""),
+            "ip": settings.get("router_ip", ""),
+            "port": settings.get("router_api_port", DEFAULT_API_PORT),
+            "username": settings.get("router_username", ""),
+            "password": settings.get("router_password", ""),
+        }
+    return None
+
+
+def save_profile(settings: dict, gateway_ip: str, gateway_mac: str, profile: Dict) -> str:
+    """Simpan/update profil router untuk lokasi gateway ini."""
+    profiles = settings.setdefault("router_profiles", {})
+    if not isinstance(profiles, dict):
+        profiles = {}
+        settings["router_profiles"] = profiles
+    key = _profile_key(gateway_ip, gateway_mac)
+    profiles[key] = dict(profile)
+    return key
+
+
+def active_gateway(settings: dict) -> Tuple[str, str]:
+    """(gateway_ip, gateway_mac) dari scan terakhir / deteksi live."""
+    gw_ip = ""
+    gw_mac = ""
+    try:
+        from agent import scanner as _scanner
+        gw_ip = _scanner.detect_gateway() or ""
+        if gw_ip:
+            gw_mac = (_scanner._get_arp_cache_mac(gw_ip) or "").upper()
+    except Exception:
+        pass
+    if not gw_ip:
+        gw_ip = (settings.get("router_ip") or "").strip()
+    return gw_ip, gw_mac
+
+
+# ---------------------------------------------------------------------
+# Sesi router terverifikasi (wajib untuk blokir/unblokir — anti-lockout)
+# ---------------------------------------------------------------------
+_SESSION_TTL = 30 * 60  # sesi verifikasi berlaku 30 menit
+_router_session: Dict = {"verified": False, "mode": "", "brand": "",
+                         "gateway_ip": "", "gateway_mac": "",
+                         "identity": "", "verified_at": 0.0}
+
+
+def session_status(settings: dict) -> Dict:
+    """Status sesi router terverifikasi untuk guard blokir."""
+    gw_ip, gw_mac = active_gateway(settings)
+    sess = dict(_router_session)
+    fresh = (time.time() - sess.get("verified_at", 0)) < _SESSION_TTL
+    sess["verified"] = bool(sess.get("verified") and fresh)
+    sess["gateway_ip"] = gw_ip
+    sess["gateway_mac"] = gw_mac
+    sess["active_mode"] = settings.get("router_mode", "standard")
+    return sess
+
+
+def verify_session(settings: dict) -> Dict:
+    """Verifikasi login nyata ke router sesuai mode aktif.
+
+    - mikrotik: uji login API RouterOS sungguhan.
+    - universal: tidak ada API publik — verifikasi = kredensial/alamat
+      admin tersimpan + gateway terdeteksi (panduan manual tetap jalan).
+    """
+    gw_ip, gw_mac = active_gateway(settings)
+    mode = settings.get("router_mode", "standard")
+    result: Dict = {"ok": False, "mode": mode, "gateway_ip": gw_ip,
+                    "gateway_mac": gw_mac, "identity": "", "message": ""}
+
+    if mode == "mikrotik":
+        res = test_connection(settings)
+        if not res.get("ok"):
+            result["message"] = res.get("message", "Login RouterOS gagal.")
+            _router_session.update({"verified": False, "verified_at": 0})
+            return result
+        _router_session.update({
+            "verified": True, "mode": "mikrotik",
+            "brand": "mikrotik",
+            "gateway_ip": gw_ip, "gateway_mac": gw_mac,
+            "identity": res.get("identity", ""),
+            "verified_at": time.time(),
+        })
+        result.update({"ok": True, "identity": res.get("identity", ""),
+                       "message": res.get("message", "Sesi terverifikasi.")})
+        return result
+
+    # Mode universal: tidak ada API — anggap terverifikasi bila ada
+    # URL/IP admin yang bisa dibuka (user tetap harus login manual).
+    admin_ip = (settings.get("router_ip") or gw_ip or "").strip()
+    if not admin_ip:
+        result["message"] = "Gateway tidak terdeteksi — periksa koneksi LAN."
+        _router_session.update({"verified": False, "verified_at": 0})
+        return result
+    result.update({
+        "ok": True,
+        "identity": f"{ROUTER_BRANDS.get(settings.get('router_brand','auto'), 'Router')} @ {admin_ip}",
+        "message": (
+            "Sesi router universal aktif. Blokir dilakukan manual via "
+            "halaman admin router (panduan per-brand tersedia)."
+        ),
+    })
+    _router_session.update({
+        "verified": True, "mode": "universal",
+        "brand": settings.get("router_brand", "auto"),
+        "gateway_ip": gw_ip, "gateway_mac": gw_mac,
+        "identity": result["identity"],
+        "verified_at": time.time(),
+    })
+    return result
+
+
+def block_allowed(settings: dict, target_ip: str) -> Tuple[bool, str]:
+    """Guard anti-lockout: boleh blokir hanya via sesi router terverifikasi.
+
+    Return (allowed, alasan_ditolak).
+    """
+    sess = session_status(settings)
+    if not sess.get("verified"):
+        return False, (
+            "Fitur blokir terkunci: silakan masuk dan hubungkan ke Router "
+            "terlebih dahulu di Pengaturan Router."
+        )
+    # Larang keras memblokir host sendiri atau gateway
+    protected = set()
+    try:
+        from agent import scanner as _scanner
+        protected.add(_scanner._local_ip())
+        protected.add(_scanner.detect_gateway() or "")
+    except Exception:
+        pass
+    protected.add((settings.get("router_ip") or "").strip())
+    protected.discard("")
+    if target_ip in protected:
+        return False, (
+            f"Tidak dapat memblokir {target_ip}: alamat ini adalah host "
+            "monitor atau gateway router (anti-lockout)."
+        )
+    return True, ""
+
+
+def universal_block_guide(settings: dict, ip: str, mac: str = "") -> Dict:
+    """Panduan blokir manual untuk Mode Universal (tanpa API router)."""
+    gw_ip, _ = active_gateway(settings)
+    admin_ip = (settings.get("router_ip") or gw_ip or "").strip() or "<ip-router>"
+    brand = settings.get("router_brand", "auto")
+    steps = _BRAND_BLOCK_GUIDE.get(brand, _BRAND_BLOCK_GUIDE["auto"]).format(ip=admin_ip)
+    mac_line = f"MAC target: <code>{mac}</code> — " if mac else ""
+    return {
+        "ok": True,
+        "mode": "universal_manual",
+        "ip": ip,
+        "mac": mac,
+        "router_url": (settings.get("router_url") or f"http://{admin_ip}"),
+        "message": (
+            f"Mode Universal tidak memiliki API blokir otomatis.\n\n"
+            f"{mac_line}Langkah:\n1. Buka {settings.get('router_url') or f'http://{admin_ip}'}\n"
+            f"2. {steps}\n"
+            "3. Simpan perubahan, lalu verifikasi perangkat kehilangan koneksi."
+        ),
+    }
 
 
 # ---------------------------------------------------------------------
