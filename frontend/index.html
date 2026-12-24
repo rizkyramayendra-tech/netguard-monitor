@@ -287,15 +287,19 @@
     html.light .pin-key { background: #fff; border-color: #e2e8f0; color: #0f172a; }
 
     /* ================= V8.0 THEME PALETTES ================= */
-    /* Dark Mode: permukaan obsidian-slate yang dalam */
-    html:not(.light) body { background: #0b1120 !important; }
-    html:not(.light) .bg-slate-900 { background: #111827 !important; }
-    html:not(.light) .bg-slate-900\/80 { background: rgba(17,24,39,.88) !important; }
-    html:not(.light) .bg-slate-800 { background: #1e293b !important; }
-    html:not(.light) .bg-slate-800\/50, html:not(.light) .bg-slate-800\/60, html:not(.light) .bg-slate-800\/70 { background: rgba(30,41,59,.55) !important; }
-    html:not(.light) .bg-slate-700 { background: #334155 !important; }
-    html:not(.light) .border-slate-800 { border-color: #1e293b !important; }
-    html:not(.light) .border-slate-700 { border-color: #334155 !important; }
+    /* Dark Mode: Midnight Premium — deep navy, surface berlapis, border slate-blue */
+    html:not(.light) body { background: #0b1020 !important; }
+    html:not(.light) .bg-slate-950 { background: #0b1020 !important; }
+    html:not(.light) .bg-slate-900 { background: #111a2d !important; }
+    html:not(.light) .bg-slate-900\/80 { background: rgba(17,26,45,.9) !important; }
+    html:not(.light) .bg-slate-800 { background: #172238 !important; }
+    html:not(.light) .bg-slate-800\/50, html:not(.light) .bg-slate-800\/60, html:not(.light) .bg-slate-800\/70 { background: rgba(23,34,56,.6) !important; }
+    html:not(.light) .bg-slate-700 { background: #26344b !important; }
+    html:not(.light) .border-slate-800 { border-color: #26344b !important; }
+    html:not(.light) .border-slate-700 { border-color: #33445f !important; }
+    /* Teks sekunder Dark Mode: naikkan kontras (anti washed-out) */
+    html:not(.light) .text-slate-500 { color: #8b98ad !important; }
+    html:not(.light) .text-slate-600 { color: #7c8aa0 !important; }
 
     /* Light Mode: badge tint & teks aksen kontras tinggi */
     html.light .bg-emerald-500\/15 { background: #d1fae5 !important; }
@@ -419,8 +423,8 @@
     /* Permukaan netral tajam untuk kotak info di dalam modal —
        menggantikan bg-slate-800/40 yang "washed-out" di Light Mode. */
     .ng-panel {
-      background: #181b20 !important;
-      border-color: #2a2f3a !important;
+      background: #172238 !important;
+      border-color: #2e3d58 !important;
     }
     html.light .ng-panel {
       background: #f1f5f9 !important;
@@ -428,16 +432,16 @@
     }
     /* Baris "Terputus dari WiFi" di Riwayat Keluar-Masuk */
     .ng-history-off {
-      border-color: #262b36 !important;
-      background: #14171d !important;
+      border-color: #26344b !important;
+      background: #131c30 !important;
     }
     html.light .ng-history-off {
       border-color: #e2e8f0 !important;
       background: #f8fafc !important;
     }
-    .ng-history-off .hist-title { color: #94a3b8; }
-    .ng-history-off .hist-name  { color: #cbd5e1; }
-    .ng-history-off .hist-meta  { color: #64748b; }
+    .ng-history-off .hist-title { color: #a9b8cf; }
+    .ng-history-off .hist-name  { color: #dbe4f0; }
+    .ng-history-off .hist-meta  { color: #8b98ad; }
     html.light .ng-history-off .hist-title { color: #475569; }
     html.light .ng-history-off .hist-name  { color: #334155; }
     html.light .ng-history-off .hist-meta  { color: #64748b; }
@@ -445,6 +449,24 @@
     .ng-panel .text-slate-500 { color: #94a3b8; }
     html.light .ng-panel .text-slate-400 { color: #475569; }
     html.light .ng-panel .text-slate-500 { color: #64748b; }
+
+    /* Fokus keyboard selalu terlihat (WCAG 2.2) */
+    :focus-visible {
+      outline: 2px solid #315efb;
+      outline-offset: 2px;
+      border-radius: 4px;
+    }
+    html.light :focus-visible { outline-color: #315efb; }
+
+    /* Hormati preferensi reduced-motion */
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: .01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: .01ms !important;
+        scroll-behavior: auto !important;
+      }
+    }
   </style>
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen">
@@ -2052,6 +2074,12 @@
             <div class="mt-1 text-xs font-medium text-slate-200 truncate">${esc(d.alias || d.hostname || d.vendor || 'Perangkat')}</div>
             <div class="text-[10px] text-slate-400 font-mono truncate">${esc(d.mac || '')}${vendorLabel(d) ? ' • ' + esc(vendorLabel(d)) : ''}</div>
             ${d.os_hint ? `<div class="text-[10px] text-sky-400/90 truncate mt-0.5">${esc(d.os_hint)}</div>` : ''}
+            ${(() => {
+              const isGw = d.device_type === 'router' || (d.hostname || '') === 'Router/Gateway';
+              const up = (typeof lastState !== 'undefined' && lastState && lastState.upstream && lastState.upstream.ok) ? lastState.upstream : null;
+              if (!isGw || !up) return '';
+              return `<div class="text-[10px] text-sky-400/90 truncate mt-0.5" title="${esc(up.topology_path || '')}">Sumber: ${esc(up.source_label || '-')}</div>`;
+            })()}
             <input class="alias-input w-full text-[11px] text-slate-300 mt-1.5 px-1.5 py-1 rounded bg-slate-900/60"
                    placeholder="Beri nama perangkat..." value="${esc(d.alias || '')}"
                    onchange="saveAlias(${d.id}, this.value)" />
@@ -2603,6 +2631,9 @@
     if (meta) meta.setAttribute('content', light ? '#f8fafc' : '#08090a');
     applyChartTheme(light);
     applyDonutTheme(light);
+    // Render ulang tabel agar tidak ada baris kosong/artefak saat ganti tema
+    try { if (typeof devicesCache !== 'undefined' && devicesCache) renderDevices(devicesCache); } catch (e) {}
+    try { if (typeof lastState !== 'undefined' && lastState && typeof renderEvents === 'function') renderEvents(lastState.events || []); } catch (e) {}
   }
 
   function applyThemeMode(mode, save = true) {

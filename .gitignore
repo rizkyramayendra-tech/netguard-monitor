@@ -43,3 +43,6 @@ Thumbs.db
 .agents/
 .windsurf/
 skills-lock.json
+
+# Arsip spesifikasi desain (sumber, bukan artefak repo)
+*.zip
