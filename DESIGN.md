@@ -76,7 +76,24 @@ tanpa emoji (ikon = SVG stroke 1.5px).
 - Radius: kontrol `rounded-lg`, kartu `rounded-xl`, modal `rounded-2xl`.
 - Elevasi: border + surface hierarchy dulu; shadow hanya untuk elemen
   mengambang (popover, modal, toast, sticky header).
-- Sticky header: `sticky top-0 z-50` dengan background solid tema.
+
+## 4b. App Shell (Spec 06)
+- **Desktop (≥1024px):** sidebar kiri 240px (`.ng-sidebar`, sticky,
+  `#0e1526`/`#fff`), brand + 4 item nav (`.ng-nav-item`, `data-tabbtn`
+  → `switchTab`), footer versi. Konten `.ng-shell` + `.ng-content`
+  (max-width 1440px).
+- **Topbar (`.ng-topbar`, sticky):** hamburger (mobile), `#page-title`
+  kontekstual per tab, `ws-status`/`monitor-badge`/`clock`, dan semua
+  kontrol global (cetak, router, PIN, Telegram, AI, tentang, tema).
+- **Mobile (<1024px):** sidebar menjadi drawer off-canvas
+  (`translateX(-105%)` → `.open`), backdrop `#sidebar-backdrop`,
+  tombol hamburger `.ng-icon-btn`, Escape/backdrop-click menutup.
+- **Dialog:** Escape menutup modal (`ai/telegram/router/block/audit/
+  about/pin`); klik backdrop menutup; PIN lock tidak tertutup Escape.
+- **Peta Topologi:** legenda status/tipe (`#topo-legend`), node
+  clickable → panel detail (`#topo-detail`), zoom +/−/reset
+  (`topoZoom`/`topoReset` pada viewBox), label sumber upstream di node
+  router.
 
 ## 5. Komponen kunci
 - **Kartu Ringkasan** (`rounded-xl border border-slate-800 bg-slate-900`):

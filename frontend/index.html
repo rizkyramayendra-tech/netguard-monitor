@@ -467,27 +467,126 @@
         scroll-behavior: auto !important;
       }
     }
+
+    /* ================= APP SHELL (Spec 06) ================= */
+    .ng-app { display: flex; min-height: 100vh; }
+    .ng-sidebar {
+      width: 240px; flex-shrink: 0; position: sticky; top: 0; height: 100vh;
+      z-index: 45; display: flex; flex-direction: column;
+      background: #0e1526; border-right: 1px solid #26344b;
+    }
+    html.light .ng-sidebar { background: #ffffff; border-right-color: #e2e8f0; }
+    .ng-shell { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+    .ng-topbar {
+      position: sticky; top: 0; z-index: 50;
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 10px 20px;
+      background: rgba(11,16,32,.85); backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border-bottom: 1px solid #26344b;
+    }
+    html.light .ng-topbar { background: rgba(255,255,255,.88); border-bottom-color: #e2e8f0; }
+    .ng-content {
+      flex: 1; width: 100%; max-width: 1440px; margin: 0 auto;
+      padding: 20px 24px 48px;
+      display: flex; flex-direction: column; gap: 24px;
+    }
+    .ng-nav-item {
+      display: flex; align-items: center; gap: 10px; width: 100%;
+      padding: 9px 12px; border-radius: 10px;
+      font-size: 12.5px; font-weight: 600; color: #9fb0c8; text-align: left;
+      transition: background .15s ease, color .15s ease;
+    }
+    .ng-nav-item:hover { background: rgba(59,130,246,.10); color: #dbe4f0; }
+    .ng-nav-item.active {
+      background: rgba(59,130,246,.16); color: #86a8ff;
+      box-shadow: inset 2px 0 0 #315efb;
+    }
+    html.light .ng-nav-item { color: #475569; }
+    html.light .ng-nav-item:hover { background: #eff6ff; color: #1e293b; }
+    html.light .ng-nav-item.active { background: #eff6ff; color: #1d4ed8; }
+    .ng-icon-btn {
+      width: 34px; height: 34px; border-radius: 9px; flex-shrink: 0;
+      display: flex; align-items: center; justify-content: center;
+      background: #172238; border: 1px solid #2e3d58; color: #cbd5e1;
+      transition: background .15s ease;
+    }
+    .ng-icon-btn:hover { background: #1f2c46; }
+    html.light .ng-icon-btn { background: #f1f5f9; border-color: #e2e8f0; color: #334155; }
+    html.light .ng-icon-btn:hover { background: #e2e8f0; }
+    @media (max-width: 1023px) {
+      .ng-sidebar {
+        position: fixed; left: 0; top: 0; height: 100vh;
+        transform: translateX(-105%); transition: transform .22s ease;
+        box-shadow: none;
+      }
+      .ng-sidebar.open { transform: translateX(0); box-shadow: 0 0 48px rgba(0,0,0,.55); }
+    }
+    @media print {
+      .ng-sidebar, .ng-topbar, #sidebar-backdrop { display: none !important; }
+      .ng-content { padding: 0 !important; max-width: none !important; }
+      .ng-app { display: block; }
+    }
   </style>
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen">
+<div class="ng-app">
+  <!-- Backdrop drawer mobile -->
+  <div id="sidebar-backdrop" class="hidden fixed inset-0 bg-black/60 z-40 lg:hidden" onclick="toggleSidebar(false)"></div>
 
-  <!-- ===================== HEADER ===================== -->
-  <header class="border-b border-slate-800 bg-slate-900 sticky top-0 z-50">
-    <div class="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between">
-      <div class="flex items-center gap-3">
-        <div class="radar w-9 h-9 rounded-lg bg-sky-500/10 border border-sky-500/30 flex items-center justify-center">
-          <svg class="w-5 h-5 text-sky-400" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M12 3l7 2.6v5.2c0 4.6-3 8.2-7 9.2-4-1-7-4.6-7-9.2V5.6L12 3Z"/>
-            <circle cx="12" cy="11.5" r="3.2"/>
-            <path stroke-linecap="round" d="M12 5.5v1.6M12 16.4v1.6M5.5 11.5h1.6M16.9 11.5h1.6"/>
-          </svg>
-        </div>
-        <div>
-          <h1 class="text-lg font-bold leading-tight">NetGuard Monitor <span class="text-xs align-middle px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400">v14.0</span></h1>
-          <p class="text-xs text-slate-400">Dasbor Keamanan &amp; Diagnostik Jaringan</p>
+  <!-- Sidebar navigasi (desktop) / drawer (mobile) -->
+  <aside id="app-sidebar" class="ng-sidebar" aria-label="Navigasi utama">
+    <div class="px-4 py-4 border-b border-slate-800 flex items-center gap-3">
+      <div class="radar w-9 h-9 rounded-lg bg-sky-500/10 border border-sky-500/30 flex items-center justify-center shrink-0">
+        <svg class="w-5 h-5 text-sky-400" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 3l7 2.6v5.2c0 4.6-3 8.2-7 9.2-4-1-7-4.6-7-9.2V5.6L12 3Z"/>
+          <circle cx="12" cy="11.5" r="3.2"/>
+          <path stroke-linecap="round" d="M12 5.5v1.6M12 16.4v1.6M5.5 11.5h1.6M16.9 11.5h1.6"/>
+        </svg>
+      </div>
+      <div class="min-w-0">
+        <div class="text-sm font-bold leading-tight truncate">NetGuard Monitor</div>
+        <div class="text-[10px] text-slate-500">v14.0 • Keamanan Jaringan</div>
+      </div>
+    </div>
+    <nav class="flex-1 px-3 py-4 space-y-1 overflow-y-auto" role="tablist" aria-label="Navigasi dasbor">
+        <button class="ng-nav-item" data-tabbtn="1" onclick="switchTab(1)" role="tab">
+          <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.6" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6A2.25 2.25 0 0 1 6 3.75h2.25A2.25 2.25 0 0 1 10.5 6v2.25a2.25 2.25 0 0 1-2.25 2.25H6a2.25 2.25 0 0 1-2.25-2.25V6ZM3.75 15.75A2.25 2.25 0 0 1 6 13.5h2.25a2.25 2.25 0 0 1 2.25 2.25V18a2.25 2.25 0 0 1-2.25 2.25H6A2.25 2.25 0 0 1 3.75 18v-2.25ZM13.5 6a2.25 2.25 0 0 1 2.25-2.25H18A2.25 2.25 0 0 1 20.25 6v2.25A2.25 2.25 0 0 1 18 10.5h-2.25a2.25 2.25 0 0 1-2.25-2.25V6ZM13.5 15.75a2.25 2.25 0 0 1 2.25-2.25H18a2.25 2.25 0 0 1 2.25 2.25V18A2.25 2.25 0 0 1 18 20.25h-2.25A2.25 2.25 0 0 1 13.5 18v-2.25Z"/></svg>
+          <span>Ringkasan & Perangkat</span>
+        </button>
+        <button class="ng-nav-item" data-tabbtn="2" onclick="switchTab(2)" role="tab">
+          <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.6" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 13.125C3 12.504 3.504 12 4.125 12h2.25c.621 0 1.125.504 1.125 1.125v6.75C7.5 20.496 6.996 21 6.375 21h-2.25A1.125 1.125 0 0 1 3 19.875v-6.75ZM9.75 8.625c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125v11.25c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 0 1-1.125-1.125V8.625ZM16.5 4.125c0-.621.504-1.125 1.125-1.125h2.25C20.496 3 21 3.504 21 4.125v15.75c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 0 1-1.125-1.125V4.125Z"/></svg>
+          <span>Grafik & Speedtest</span>
+        </button>
+        <button class="ng-nav-item" data-tabbtn="3" onclick="switchTab(3)" role="tab">
+          <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.6" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 6.75V15m6-6v8.25m.503 3.498 4.875-2.437c.381-.19.622-.58.622-1.006V4.82c0-.836-.88-1.38-1.628-1.006l-3.869 1.934c-.317.159-.69.159-1.006 0L9.503 3.252a1.125 1.125 0 0 0-1.006 0L3.622 5.689C3.24 5.88 3 6.27 3 6.695V19.18c0 .836.88 1.38 1.628 1.006l3.869-1.934c.317-.159.69-.159 1.006 0l4.994 2.497c.317.158.69.158 1.006 0Z"/></svg>
+          <span>Peta Topologi</span>
+        </button>
+        <button class="ng-nav-item" data-tabbtn="4" onclick="switchTab(4)" role="tab">
+          <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.6" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8.25 6.75h12M8.25 12h12m-12 5.25h12M3.75 6.75h.007v.008H3.75V6.75Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0ZM3.75 12h.007v.008H3.75V12Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm-.375 5.25h.007v.008H3.75v-.008Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Z"/></svg>
+          <span>Log & Riwayat</span>
+        </button>
+    </nav>
+    <div class="px-4 py-3 border-t border-slate-800 text-[10px] text-slate-500 leading-relaxed">
+      Enterprise Network Security<br/>Scan &bull; Diagnostik &bull; AI Analyst
+    </div>
+  </aside>
+
+  <!-- Shell konten -->
+  <div class="ng-shell">
+    <!-- Topbar: konteks halaman + status + kontrol global -->
+    <header class="ng-topbar">
+      <div class="flex items-center gap-3 min-w-0">
+        <button class="ng-icon-btn lg:hidden" onclick="toggleSidebar()" title="Buka menu navigasi" aria-label="Buka menu navigasi">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5"/></svg>
+        </button>
+        <div class="min-w-0">
+          <h2 id="page-title" class="text-sm font-bold leading-tight truncate">Ringkasan &amp; Perangkat</h2>
+          <p class="text-[10px] text-slate-500 hidden sm:block">Dasbor Keamanan &amp; Diagnostik Jaringan</p>
         </div>
       </div>
-      <div class="flex items-center gap-2">
+      <div class="flex items-center gap-2 shrink-0">
+
         <button onclick="printReport()" title="Cetak / Simpan Laporan Audit (PDF)"
           class="w-8 h-8 rounded-lg bg-slate-800 border border-slate-700 hover:bg-slate-700 flex items-center justify-center transition">
           <svg class="w-4 h-4 text-rose-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6.72 13.829c-.24.03-.48.062-.72.096m.72-.096a42.415 42.415 0 0 1 10.56 0m-10.56 0L6.34 18m10.94-4.171c.24.03.48.062.72.096m-.72-.096L17.66 18m0 0 .229 2.523a1.125 1.125 0 0 1-1.12 1.227H7.231c-.662 0-1.18-.568-1.12-1.227L6.34 18m11.318 0h1.091A2.25 2.25 0 0 0 21 15.75V9.456c0-1.081-.768-2.015-1.837-2.175a48.055 48.055 0 0 0-1.913-.247M6.34 18H5.25A2.25 2.25 0 0 1 3 15.75V9.456c0-1.081.768-2.015 1.837-2.175a48.041 48.041 0 0 1 1.913-.247m10.5 0a48.536 48.536 0 0 0-10.5 0m10.5 0V3.375c0-.621-.504-1.125-1.125-1.125h-8.25c-.621 0-1.125.504-1.125 1.125v3.659M18 10.5h.008v.008H18V10.5Zm-3 0h.008v.008H15V10.5Z"/></svg>
@@ -519,12 +618,10 @@
         <span id="ws-status" class="text-xs px-2 py-1 rounded-full bg-slate-800 text-slate-400">Menghubungkan...</span>
         <span id="clock" class="text-xs text-slate-400 font-mono hidden sm:inline"></span>
       </div>
-    </div>
-  </header>
+    </header>
 
-  <main class="max-w-7xl mx-auto px-4 py-6 space-y-6">
-
-    <!-- Banner Kuota AI Habis (v14) -->
+    <main class="ng-content">
+<!-- Banner Kuota AI Habis (v14) -->
     <div id="ai-quota-banner" class="hidden rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 flex items-start gap-3">
       <svg class="w-5 h-5 text-amber-400 shrink-0 mt-0.5" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126ZM12 15.75h.007v.008H12v-.008Z"/></svg>
       <div class="flex-1 text-xs text-amber-200">
@@ -579,12 +676,6 @@
     </section>
 
     <!-- ===================== SEGMENTED TAB BAR (v13) ===================== -->
-    <nav class="dt-tabbar" role="tablist" aria-label="Navigasi dasbor">
-      <button class="dt-tab active" data-tabbtn="1" onclick="switchTab(1)"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6A2.25 2.25 0 0 1 6 3.75h2.25A2.25 2.25 0 0 1 10.5 6v2.25a2.25 2.25 0 0 1-2.25 2.25H6a2.25 2.25 0 0 1-2.25-2.25V6ZM3.75 15.75A2.25 2.25 0 0 1 6 13.5h2.25a2.25 2.25 0 0 1 2.25 2.25V18a2.25 2.25 0 0 1-2.25 2.25H6A2.25 2.25 0 0 1 3.75 18v-2.25ZM13.5 6a2.25 2.25 0 0 1 2.25-2.25H18A2.25 2.25 0 0 1 20.25 6v2.25A2.25 2.25 0 0 1 18 10.5h-2.25a2.25 2.25 0 0 1-2.25-2.25V6ZM13.5 15.75a2.25 2.25 0 0 1 2.25-2.25H18a2.25 2.25 0 0 1 2.25 2.25V18A2.25 2.25 0 0 1 18 20.25h-2.25A2.25 2.25 0 0 1 13.5 18v-2.25Z"/></svg>Ringkasan &amp; Perangkat</button>
-      <button class="dt-tab" data-tabbtn="2" onclick="switchTab(2)"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 13.125C3 12.504 3.504 12 4.125 12h2.25c.621 0 1.125.504 1.125 1.125v6.75C7.5 20.496 6.996 21 6.375 21h-2.25A1.125 1.125 0 0 1 3 19.875v-6.75ZM9.75 8.625c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125v11.25c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 0 1-1.125-1.125V8.625ZM16.5 4.125c0-.621.504-1.125 1.125-1.125h2.25C20.496 3 21 3.504 21 4.125v15.75c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 0 1-1.125-1.125V4.125Z"/></svg>Grafik &amp; Speedtest</button>
-      <button class="dt-tab" data-tabbtn="3" onclick="switchTab(3)"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 6.75V15m6-6v8.25m.503 3.498 4.875-2.437c.381-.19.622-.58.622-1.006V4.82c0-.836-.88-1.38-1.628-1.006l-3.869 1.934c-.317.159-.69.159-1.006 0L9.503 3.252a1.125 1.125 0 0 0-1.006 0L3.622 5.689C3.24 5.88 3 6.27 3 6.695V19.18c0 .836.88 1.38 1.628 1.006l3.869-1.934c.317-.159.69-.159 1.006 0l4.994 2.497c.317.158.69.158 1.006 0Z"/></svg>Peta Topologi</button>
-      <button class="dt-tab" data-tabbtn="4" onclick="switchTab(4)"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8.25 6.75h12M8.25 12h12m-12 5.25h12M3.75 6.75h.007v.008H3.75V6.75Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0ZM3.75 12h.007v.008H3.75V12Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm-.375 5.25h.007v.008H3.75v-.008Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Z"/></svg>Log &amp; Riwayat</button>
-    </nav>
 
     <!-- ===================== TAB 1: STATUS + PERANGKAT ===================== -->
     <section data-dtab="1" class="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -733,13 +824,21 @@
 
     <!-- ===================== TAB 3: PETA TOPOLOGI ===================== -->
     <section data-dtab="3" class="rounded-xl border border-slate-800 bg-slate-900 p-5">
-      <div class="flex items-center justify-between mb-3">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
         <h2 class="text-sm font-semibold text-slate-300 uppercase tracking-wide">Peta Topologi Jaringan</h2>
-        <span class="text-[11px] text-slate-500">Diagram live • garis animasi menunjukkan aliran data</span>
+        <div class="flex items-center gap-2">
+          <div id="topo-legend" class="flex items-center gap-3 text-[10px] text-slate-400"></div>
+          <div class="flex items-center gap-1 ml-2">
+            <button onclick="topoZoom(1.25)" title="Perbesar" class="ng-icon-btn !w-7 !h-7"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15"/></svg></button>
+            <button onclick="topoZoom(0.8)" title="Perkecil" class="ng-icon-btn !w-7 !h-7"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14"/></svg></button>
+            <button onclick="topoReset()" title="Atur ulang tampilan" class="ng-icon-btn !w-7 !h-7"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182m0-4.991v4.99"/></svg></button>
+          </div>
+        </div>
       </div>
       <div id="topology-map" class="overflow-x-auto">
         <svg id="topo-svg" viewBox="0 0 860 340" class="w-full min-w-[640px]" role="img" aria-label="Peta topologi jaringan"></svg>
       </div>
+      <div id="topo-detail" class="hidden mt-3 ng-panel rounded-lg border px-3 py-2 text-xs text-slate-300"></div>
     </section>
 
     <!-- ===================== TAB 1 (lanjutan): PERANGKAT ===================== -->
@@ -857,7 +956,11 @@
       <p>NetGuard Monitor v14.0 • <span class="text-slate-500">Dikembangkan oleh <span class="font-semibold text-slate-400">Rizky Rama Yendra</span></span></p>
       <p class="text-slate-700">Agent + Backend + Frontend terpadu • Data tersimpan lokal di SQLite</p>
     </footer>
-  </main>
+  
+    </main>
+  </div>
+</div>
+
 
   <!-- Toast notifikasi instan (v14) -->
   <div id="toast-wrap" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-[60] flex flex-col items-center gap-2 pointer-events-none"></div>
@@ -1665,6 +1768,7 @@
     if (!nodeCount) {
       s += `<text x="${W/2}" y="200" text-anchor="middle" font-size="13" fill="var(--topo-text)" opacity=".55">Tidak ada perangkat online saat ini</text>`;
       svg.innerHTML = s;
+      renderTopoLegend();
       return;
     }
 
@@ -1698,11 +1802,16 @@
     // Node Router/Gateway
     const rtLabel = router ? (router.alias || router.hostname || router.ip || 'Router') : 'Router/Gateway';
     const rtIp = router ? router.ip : '';
-    s += `<g class="topo-node">
+    const _up = (typeof lastState !== 'undefined' && lastState && lastState.upstream && lastState.upstream.ok) ? lastState.upstream : null;
+    const rtSrc = _up ? (_up.source_label || '') : '';
+    s += `<g class="topo-node" style="cursor:pointer" onclick="topoSelect(this)"
+      data-name="${esc(rtLabel)}" data-ip="${esc(rtIp)}" data-mac="${esc(router ? (router.mac||'') : '')}"
+      data-type="router" data-status="${router ? (router.status||'') : 'Router/Gateway'}"
+      data-extra="${esc(rtSrc)}${_up && _up.brand_model ? ' • ' + esc(_up.brand_model) : ''}">
       <rect x="${RT_X-72}" y="${RT_Y-22}" width="144" height="44" rx="12" fill="var(--topo-node-fill)" stroke="#34d399" stroke-width="1.8"/>
       <circle cx="${RT_X-52}" cy="${RT_Y}" r="5" fill="#34d399" class="topo-pulse"/>
       <text x="${RT_X-40}" y="${RT_Y-1}" font-size="11.5" font-weight="700" fill="var(--topo-text)">${esc(String(rtLabel).slice(0, 18))}</text>
-      <text x="${RT_X-40}" y="${RT_Y+12}" font-size="9" fill="var(--topo-text)" opacity=".6">${esc(rtIp)}</text>
+      <text x="${RT_X-40}" y="${RT_Y+12}" font-size="9" fill="var(--topo-text)" opacity=".6">${esc(rtIp)}${rtSrc ? ' • ' + esc(rtSrc.slice(0,14)) : ''}</text>
     </g>`;
 
     // Node perangkat
@@ -1710,7 +1819,11 @@
       const p = devPositions[i];
       const color = (TYPE_META[d.device_type] || TYPE_META.other).color;
       const name = (d.alias || d.hostname || d.ip || 'Perangkat').slice(0, 16);
-      s += `<g class="topo-node">
+      s += `<g class="topo-node" style="cursor:pointer" onclick="topoSelect(this)"
+        data-id="${d.id}" data-name="${esc(d.alias || d.hostname || d.ip || 'Perangkat')}" data-ip="${esc(d.ip || '')}"
+        data-mac="${esc(d.mac || '')}" data-type="${esc(d.device_type || 'other')}"
+        data-status="${esc(d.status || '')}" data-online="${d.is_online ? 1 : 0}"
+        data-extra="${esc(d.vendor || '')}${d.os_hint ? ' • ' + esc(d.os_hint) : ''}">
         <rect x="${p.x-52}" y="${p.y-17}" width="104" height="34" rx="9" fill="var(--topo-node-fill)" stroke="${color}" stroke-width="1.4"/>
         <circle cx="${p.x-38}" cy="${p.y}" r="4" fill="${color}" class="topo-pulse"/>
         <text x="${p.x-28}" y="${p.y-1}" font-size="9.5" font-weight="600" fill="var(--topo-text)">${esc(name)}</text>
@@ -1727,6 +1840,62 @@
     }
 
     svg.innerHTML = s;
+    renderTopoLegend();
+  }
+
+  // Legenda topologi: status + tipe perangkat yang benar-benar ada
+  function renderTopoLegend() {
+    const el = document.getElementById('topo-legend');
+    if (!el) return;
+    const types = {};
+    (devicesCache || []).forEach(d => { if (d.is_online) types[d.device_type || 'other'] = true; });
+    let htmlOut = '<span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-emerald-400"></span>Online</span>'
+      + '<span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-sky-400"></span>Router</span>'
+      + '<span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-sky-300"></span>ISP</span>';
+    Object.keys(types).slice(0, 5).forEach(t => {
+      const m = TYPE_META[t] || TYPE_META.other;
+      htmlOut += `<span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full" style="background:${m.color}"></span>${esc(m.label)}</span>`;
+    });
+    el.innerHTML = htmlOut;
+  }
+
+  // Detail node terpilih (klik node pada peta)
+  function topoSelect(g) {
+    const el = document.getElementById('topo-detail');
+    if (!el || !g || !g.dataset) return;
+    const d = g.dataset;
+    const typeLabel = (TYPE_META[d.type] || TYPE_META.other).label || d.type || '-';
+    el.innerHTML =
+      `<div class="flex flex-wrap items-center gap-x-4 gap-y-1">` +
+      `<b class="text-slate-200">${esc(d.name || 'Perangkat')}</b>` +
+      `<span class="font-mono">${esc(d.ip || '-')}</span>` +
+      (d.mac ? `<span class="font-mono text-slate-500">${esc(d.mac)}</span>` : '') +
+      `<span class="text-sky-400">${esc(typeLabel)}</span>` +
+      (d.status ? `<span class="text-slate-400">${esc(d.status)}</span>` : '') +
+      (d.extra ? `<span class="text-slate-500">${esc(d.extra)}</span>` : '') +
+      `</div>`;
+    el.classList.remove('hidden');
+  }
+
+  // Zoom viewBox topologi (skala terhadap pusat)
+  let _topoView = null;
+  function topoZoom(factor) {
+    const svg = document.getElementById('topo-svg');
+    if (!svg) return;
+    if (!_topoView) {
+      const vb = (svg.getAttribute('viewBox') || '0 0 860 340').split(/\s+/).map(Number);
+      _topoView = { x: vb[0], y: vb[1], w: vb[2], h: vb[3] };
+    }
+    const cx = _topoView.x + _topoView.w / 2, cy = _topoView.y + _topoView.h / 2;
+    const nw = Math.min(860, Math.max(215, _topoView.w * factor));
+    const nh = nw * (_topoView.h / _topoView.w);
+    _topoView = { x: cx - nw / 2, y: cy - nh / 2, w: nw, h: nh };
+    svg.setAttribute('viewBox', `${_topoView.x} ${_topoView.y} ${_topoView.w} ${_topoView.h}`);
+  }
+  function topoReset() {
+    _topoView = null;
+    const svg = document.getElementById('topo-svg');
+    if (svg) svg.setAttribute('viewBox', '0 0 860 340');
   }
 
   // ======================================================================
@@ -1788,7 +1957,49 @@
     document.querySelectorAll('[data-tabbtn]').forEach(b => {
       b.classList.toggle('active', b.dataset.tabbtn === String(n));
     });
+    // Judul halaman di topbar mengikuti tab aktif
+    const _pt = document.getElementById('page-title');
+    if (_pt) {
+      _pt.textContent = ({1:'Ringkasan & Perangkat',2:'Grafik & Speedtest',
+        3:'Peta Topologi',4:'Log & Riwayat'})[n] || 'NetGuard Monitor';
+    }
+    // Di mobile, tutup drawer setelah navigasi
+    try { toggleSidebar(false); } catch (e) {}
   }
+
+  // Drawer navigasi mobile (sidebar off-canvas < lg)
+  function toggleSidebar(open) {
+    const sb = document.getElementById('app-sidebar');
+    const bd = document.getElementById('sidebar-backdrop');
+    if (!sb) return;
+    const show = (open === undefined) ? !sb.classList.contains('open') : !!open;
+    sb.classList.toggle('open', show);
+    if (bd) bd.classList.toggle('hidden', !show);
+  }
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { try { toggleSidebar(false); } catch (err) {} }
+  });
+
+  // Perilaku dialog (Spec 10): Escape & klik backdrop menutup modal.
+  // PIN lock sengaja tidak ditutup Escape (keamanan dashboard).
+  const NG_CLOSABLE_MODALS = ['ai-modal','telegram-modal','router-modal',
+    'block-modal','audit-modal','about-modal','pin-modal'];
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    for (const id of NG_CLOSABLE_MODALS) {
+      const m = document.getElementById(id);
+      if (m && !m.classList.contains('hidden')) { m.classList.add('hidden'); return; }
+    }
+    const pop = document.getElementById('type-popover');
+    if (pop && !pop.classList.contains('hidden')) pop.classList.add('hidden');
+  });
+  document.addEventListener('click', (e) => {
+    const t = e.target;
+    if (t && t.id && NG_CLOSABLE_MODALS.includes(t.id) &&
+        t.classList.contains('fixed')) {
+      t.classList.add('hidden');
+    }
+  });
 
   function fmtDur(sec) {
     sec = Math.max(0, Math.floor(sec || 0));
