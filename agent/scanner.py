@@ -1557,17 +1557,38 @@ def normalize_identity_name(name: str) -> str:
     return re.sub(r"[^a-z0-9\-]+", "-", name).strip("-")
 
 
+# Nama hostname generik bawaan OS/DHCP — TIDAK boleh dipakai untuk
+# Smart Identity Continuity karena terlalu umum (banyak perangkat
+# berbeda bisa berbagi nama yang sama -> warisan trust palsu).
+_GENERIC_IDENTITY_NAMES = {
+    "", "localhost", "unknown", "unknown-device", "device", "android",
+    "iphone", "ipad", "ipod", "phone", "mobile", "windows", "desktop",
+    "android-tv", "bravia", "stb", "smart-tv", "tv", "camera", "ipc",
+    "gateway", "router", "access-point", "repeater",
+}
+_GENERIC_IDENTITY_RE = re.compile(
+    r"^(android|iphone|ipad|ipod)[-_]?[0-9a-f]{4,}$"
+)
+
+
+def _is_generic_identity_name(key: str) -> bool:
+    """True bila nama ternormalisasi terlalu generik untuk identitas."""
+    return key in _GENERIC_IDENTITY_NAMES or bool(_GENERIC_IDENTITY_RE.match(key))
+
+
 def _match_known_identity(
     hostname: str, alias: str, known_hosts: Dict[str, Dict]
 ) -> Optional[Dict]:
     """Cari perangkat dikenal (is_known=1) berdasarkan hostname/alias.
 
     Dipakai agar HP yang merotasi MAC acak tetap mewarisi status
-    dipercaya & alias kustom pemiliknya.
+    dipercaya & alias kustom pemiliknya. Nama generik bawaan OS
+    (mis. "iPhone", "android-1a2b3c") ditolak agar tidak ada warisan
+    trust palsu antar perangkat berbeda.
     """
     for candidate in (hostname, alias):
         key = normalize_identity_name(candidate)
-        if key and key in known_hosts:
+        if key and not _is_generic_identity_name(key) and key in known_hosts:
             return known_hosts[key]
     return None
 

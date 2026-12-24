@@ -205,6 +205,66 @@ def init_db() -> None:
     """Buat semua tabel jika belum ada + migrasi ringan untuk kolom baru."""
     Base.metadata.create_all(bind=engine)
     _ensure_columns()
+    _dedupe_devices()
+
+
+def _dedupe_devices() -> None:
+    """Migrasi startup: gabung baris duplikat yang berbagi MAC Address.
+
+    Database lama (sebelum kolom mac UNIQUE ditegakkan) bisa menyimpan
+    lebih dari satu baris untuk MAC yang sama — mis. hasil perpindahan
+    lokasi/router. Aturan merge:
+      - pertahankan baris dengan last_seen terbaru (IP terbaru)
+      - is_known = 1 bila salah satu duplikat tepercaya
+      - is_blocked = 1 bila salah satu duplikat diblokir
+      - alias/hostname/device_type: pakai nilai non-kosong pertama yang
+        ditemukan (prioritas baris yang dipertahankan)
+    """
+    try:
+        with db_session() as session:
+            rows = session.query(Device).all()
+            groups: Dict[str, list] = {}
+            for row in rows:
+                key = (row.mac or "").strip().upper()
+                if not key or key == "00:00:00:00:00:00":
+                    continue
+                groups.setdefault(key, []).append(row)
+
+            merged_count = 0
+            for _mac, dupes in groups.items():
+                if len(dupes) < 2:
+                    continue
+                # Baris terbaru = last_seen terbesar (fallback id terbesar)
+                dupes.sort(
+                    key=lambda r: (
+                        r.last_seen.timestamp() if r.last_seen else 0.0,
+                        r.id or 0,
+                    )
+                )
+                keep = dupes[-1]
+                keep.is_known = max(int(r.is_known or 0) for r in dupes)
+                keep.is_blocked = max(int(r.is_blocked or 0) for r in dupes)
+                for field in ("alias", "hostname", "vendor", "device_type", "status"):
+                    if not (getattr(keep, field) or "").strip():
+                        for r in dupes:
+                            val = (getattr(r, field) or "").strip()
+                            if val:
+                                setattr(keep, field, val)
+                                break
+                for r in dupes[:-1]:
+                    session.delete(r)
+                    merged_count += 1
+            if merged_count:
+                import logging
+
+                logging.getLogger("netguard.db").info(
+                    "Migrasi dedup perangkat: %d baris duplikat MAC digabung.",
+                    merged_count,
+                )
+    except Exception as exc:  # noqa: BLE001 - migrasi tidak boleh mematikan app
+        import logging
+
+        logging.getLogger("netguard.db").warning("Dedup perangkat gagal: %s", exc)
 
 
 def _ensure_columns() -> None:

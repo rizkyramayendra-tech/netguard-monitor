@@ -400,6 +400,37 @@
       background: rgba(59,130,246,.12); color: #60A5FA;
       border: 1px solid rgba(59,130,246,.3);
     }
+
+    /* ===== v15: Panel modal & baris riwayat kontras tinggi ===== */
+    /* Permukaan netral tajam untuk kotak info di dalam modal —
+       menggantikan bg-slate-800/40 yang "washed-out" di Light Mode. */
+    .ng-panel {
+      background: #181b20 !important;
+      border-color: #2a2f3a !important;
+    }
+    html.light .ng-panel {
+      background: #f1f5f9 !important;
+      border-color: #cbd5e1 !important;
+    }
+    /* Baris "Terputus dari WiFi" di Riwayat Keluar-Masuk */
+    .ng-history-off {
+      border-color: #262b36 !important;
+      background: #14171d !important;
+    }
+    html.light .ng-history-off {
+      border-color: #e2e8f0 !important;
+      background: #f8fafc !important;
+    }
+    .ng-history-off .hist-title { color: #94a3b8; }
+    .ng-history-off .hist-name  { color: #cbd5e1; }
+    .ng-history-off .hist-meta  { color: #64748b; }
+    html.light .ng-history-off .hist-title { color: #475569; }
+    html.light .ng-history-off .hist-name  { color: #334155; }
+    html.light .ng-history-off .hist-meta  { color: #64748b; }
+    /* Label sekunder di dalam panel agar selalu terbaca di kedua tema */
+    .ng-panel .text-slate-500 { color: #94a3b8; }
+    html.light .ng-panel .text-slate-400 { color: #475569; }
+    html.light .ng-panel .text-slate-500 { color: #64748b; }
   </style>
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen">
@@ -805,7 +836,7 @@
         <button onclick="closeAiModal()" class="text-slate-400 hover:text-slate-200 text-xl leading-none">✕</button>
       </div>
 
-      <div id="ai-status" class="mb-3 text-xs rounded-lg border border-slate-700/60 bg-slate-800/40 px-3 py-2 text-slate-400">Memuat status AI...</div>
+      <div id="ai-status" class="ng-panel mb-3 text-xs rounded-lg border px-3 py-2 text-slate-400">Memuat status AI...</div>
 
       <div class="flex flex-wrap gap-1.5 mb-3">
         <button onclick="aiQuick('doctor')" class="text-[11px] px-2 py-1 rounded bg-sky-500/15 border border-sky-500/30 text-sky-300 hover:bg-sky-500/25 transition">System Doctor</button>
@@ -825,7 +856,7 @@
         <button onclick="aiTest()" class="px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 hover:bg-slate-700 text-xs font-semibold text-slate-300 transition">Tes Provider</button>
       </div>
 
-      <div id="ai-output" class="hidden mt-3 rounded-lg border border-slate-700/60 bg-slate-800/40 p-3 text-sm text-slate-200 whitespace-pre-wrap max-h-56 overflow-y-auto"></div>
+      <div id="ai-output" class="hidden mt-3 ng-panel rounded-lg border p-3 text-sm text-slate-200 whitespace-pre-wrap max-h-56 overflow-y-auto"></div>
 
       <div class="mt-4 pt-3 border-t border-slate-800">
         <p class="text-[11px] font-bold uppercase tracking-wide text-slate-400 mb-2">Pengaturan Provider AI</p>
@@ -913,7 +944,7 @@
 
       <div class="space-y-4 text-sm">
         <!-- Auto-deteksi gateway (zero-config) -->
-        <div class="rounded-xl border border-slate-700/70 bg-slate-800/40 p-3">
+        <div class="ng-panel rounded-xl border p-3">
           <div class="flex items-center justify-between mb-1.5">
             <span class="text-xs font-semibold text-slate-300">Deteksi Router Otomatis</span>
             <button onclick="detectRouter()" id="btn-router-detect"
@@ -1007,13 +1038,13 @@
         </div>
 
         <!-- Verifikasi sesi router (guard fitur blokir) -->
-        <div class="rounded-xl border border-slate-700/70 bg-slate-800/40 p-3">
+        <div class="ng-panel rounded-xl border p-3">
           <div class="flex items-center justify-between gap-2">
             <div class="text-[11px] text-slate-400">
               <span id="router-session-label">Sesi router: belum diverifikasi</span>
             </div>
             <button onclick="verifyRouter()" id="btn-router-verify"
-              class="text-xs px-2.5 py-1 rounded-lg bg-violet-600 hover:bg-violet-500 text-white font-semibold transition whitespace-nowrap">
+              class="text-xs px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold transition whitespace-nowrap">
               Hubungkan &amp; Verifikasi
             </button>
           </div>
@@ -1117,7 +1148,7 @@
         </div>
         <p id="pin-save-result" class="hidden text-xs rounded-lg px-3 py-2"></p>
         <button onclick="savePin()" id="btn-pin-save"
-          class="w-full py-2 rounded-lg bg-violet-600 hover:bg-violet-500 text-sm font-bold transition text-white">
+          class="w-full py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-sm font-bold transition text-white">
           Simpan PIN
         </button>
       </div>
@@ -1853,15 +1884,29 @@
       : '<span class="inline-block w-2 h-2 rounded-full bg-slate-600" title="Offline"></span>';
   }
 
+  // Label vendor yang aman ditampilkan — menormalkan label lama
+  // "Perangkat Mobile (Private MAC)" -> "Private MAC (Acak)" dan
+  // menghilangkan tumpukan "Router/Gateway + Private MAC" pada gateway.
+  function vendorLabel(d) {
+    let v = (d.vendor || '').trim();
+    if (v === 'Perangkat Mobile (Private MAC)') v = 'Private MAC (Acak)';
+    if (!v || v === 'Vendor Tidak Diketahui') return '';
+    const title = d.alias || d.hostname || '';
+    if (v === title || v === (d.alias || d.hostname || d.vendor || 'Perangkat')) return '';
+    const isGatewayRow = d.device_type === 'router' || (d.hostname || '') === 'Router/Gateway';
+    if (isGatewayRow && /private mac/i.test(v)) return '';
+    return v;
+  }
+
   function deviceNameCell(d) {
     const displayName = d.alias || d.hostname || '';
-    const title = displayName || d.vendor || 'Perangkat';
-    // Vendor hanya ditampilkan bila tidak menduplikasi judul (fix audit v14)
-    const showVendor = d.vendor && d.vendor !== title && d.vendor !== displayName;
+    const title = displayName || vendorLabel(d) || 'Perangkat';
+    const vend = vendorLabel(d);
+    const showVendor = vend && vend !== title;
     return `<div class="min-w-0">
       <div class="text-xs font-medium text-slate-200 truncate">${esc(title)}</div>
       ${d.alias && d.hostname ? `<div class="text-[10px] text-slate-500 truncate">host: ${esc(d.hostname)}</div>` : ''}
-      ${showVendor ? `<div class="text-[10px] text-slate-500 truncate">${esc(d.vendor)}</div>` : ''}
+      ${showVendor ? `<div class="text-[10px] text-slate-500 truncate">${esc(vend)}</div>` : ''}
       ${d.os_hint ? `<div class="text-[10px] text-sky-400/90 truncate">${esc(d.os_hint)}</div>` : ''}
       ${durBadge(d)}
       <div class="text-[10px] text-slate-400 font-mono truncate">${esc(d.mac || '')}</div>
@@ -1872,22 +1917,27 @@
   }
 
   function actionButtons(d) {
+    const isServer = d.status === 'Perangkat Utama (Server)';
     const knownBtn = d.status === 'Perangkat Asing'
       ? `<button onclick="markKnown(${d.id})" class="text-[11px] px-2 py-1 rounded bg-sky-500/15 border border-sky-500/30 text-sky-300 hover:bg-sky-500/25 transition whitespace-nowrap">✓ Tandai Dikenal</button>`
       : '';
     const wolBtn = d.device_type === 'pc'
       ? `<button onclick="wolDevice(${d.id}, this)" class="text-[11px] px-2 py-1 rounded bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 hover:bg-indigo-500/25 transition whitespace-nowrap">Bangunkan</button>`
       : '';
-    return `<button onclick="pingDevice(${d.id}, this)" class="text-[11px] px-2 py-1 rounded bg-violet-500/15 border border-violet-500/30 text-violet-300 hover:bg-violet-500/25 transition whitespace-nowrap">Ping</button>
-      ${wolBtn}
-      <button onclick="auditDevice(${d.id}, this)" class="text-[11px] px-2 py-1 rounded bg-teal-500/15 border border-teal-500/30 text-teal-300 hover:bg-teal-500/25 transition whitespace-nowrap">Audit</button>
-      ${d.device_type !== 'router'
+    // Server Ini (host monitor) tidak dapat diblokir/dihapus dari dirinya sendiri
+    const blockBtn = isServer ? '' : (d.device_type !== 'router'
         ? (d.is_blocked
           ? `<button onclick="unblockDevice(${d.id}, this)" class="text-[11px] px-2 py-1 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/30 transition whitespace-nowrap font-semibold">Buka Blokir</button>`
           : `<button onclick="blockDevice(${d.id}, this)" class="text-[11px] px-2 py-1 rounded bg-red-500/15 border border-red-500/30 text-red-300 hover:bg-red-500/25 transition whitespace-nowrap">Blokir</button>`)
-        : ''}
+        : '');
+    const delBtn = isServer ? '' :
+      `<button onclick="deleteDevice(${d.id})" class="text-[11px] px-2 py-1 rounded bg-red-500/10 border border-red-500/25 text-red-300 hover:bg-red-500/20 transition whitespace-nowrap">Hapus</button>`;
+    return `<button onclick="pingDevice(${d.id}, this)" class="text-[11px] px-2 py-1 rounded bg-violet-500/15 border border-violet-500/30 text-violet-300 hover:bg-violet-500/25 transition whitespace-nowrap">Ping</button>
+      ${wolBtn}
+      <button onclick="auditDevice(${d.id}, this)" class="text-[11px] px-2 py-1 rounded bg-teal-500/15 border border-teal-500/30 text-teal-300 hover:bg-teal-500/25 transition whitespace-nowrap">Audit</button>
+      ${blockBtn}
       ${knownBtn}
-      <button onclick="deleteDevice(${d.id})" class="text-[11px] px-2 py-1 rounded bg-red-500/10 border border-red-500/25 text-red-300 hover:bg-red-500/20 transition whitespace-nowrap">Hapus</button>
+      ${delBtn}
       <span id="ping-${d.id}" class="text-[10px] text-sky-300 self-center"></span>`;
   }
 
@@ -1953,7 +2003,7 @@
               ${statusBadge(d)}
             </div>
             <div class="mt-1 text-xs font-medium text-slate-200 truncate">${esc(d.alias || d.hostname || d.vendor || 'Perangkat')}</div>
-            <div class="text-[10px] text-slate-400 font-mono truncate">${esc(d.mac || '')}${(d.vendor && d.vendor !== (d.alias || d.hostname || d.vendor || 'Perangkat')) ? ' • ' + esc(d.vendor) : ''}</div>
+            <div class="text-[10px] text-slate-400 font-mono truncate">${esc(d.mac || '')}${vendorLabel(d) ? ' • ' + esc(vendorLabel(d)) : ''}</div>
             ${d.os_hint ? `<div class="text-[10px] text-sky-400/90 truncate mt-0.5">${esc(d.os_hint)}</div>` : ''}
             <input class="alias-input w-full text-[11px] text-slate-300 mt-1.5 px-1.5 py-1 rounded bg-slate-900/60"
                    placeholder="Beri nama perangkat..." value="${esc(d.alias || '')}"
@@ -2185,13 +2235,13 @@
       const when = e.timestamp ? new Date(e.timestamp).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' }) : '';
       const name = e.hostname || 'Perangkat';
       const showIp = e.ip && e.ip !== name;
-      return `<div class="fade-in flex items-start gap-2.5 rounded-lg border px-3 py-2 text-sm ${join ? 'border-emerald-500/30 bg-emerald-500/5' : 'border-slate-700/60 bg-slate-800/40'}">
+      return `<div class="fade-in flex items-start gap-2.5 rounded-lg border px-3 py-2 text-sm ${join ? 'border-emerald-500/30 bg-emerald-500/5' : 'ng-history-off'}">
         <span class="mt-1 inline-block w-2 h-2 rounded-full ${join ? 'bg-emerald-400' : 'bg-slate-500'}"></span>
         <div class="flex-1 min-w-0">
-          <p class="text-xs font-semibold ${join ? 'text-emerald-400' : 'text-slate-400'}">${join ? 'Bergabung ke WiFi' : 'Terputus dari WiFi'}</p>
-          <p class="text-xs text-slate-300 truncate">${esc(name)}${showIp ? ` <span class="font-mono text-slate-400">${esc(e.ip)}</span>` : ''}</p>
+          <p class="text-xs font-semibold ${join ? 'text-emerald-400 hist-title' : 'hist-title'}">${join ? 'Bergabung ke WiFi' : 'Terputus dari WiFi'}</p>
+          <p class="text-xs text-slate-300 hist-name truncate">${esc(name)}${showIp ? ` <span class="font-mono hist-meta">${esc(e.ip)}</span>` : ''}</p>
         </div>
-        <span class="text-[10px] text-slate-400 font-mono whitespace-nowrap">${esc(when)}</span>
+        <span class="text-[10px] hist-meta font-mono whitespace-nowrap">${esc(when)}</span>
       </div>`;
     }).join('');
   }
@@ -2726,7 +2776,7 @@
             ${esc(data.error || 'Fitur blokir terkunci.')}
           </div>
           <button onclick="closeBlockModal(); openRouterModal()"
-            class="w-full py-2 rounded-lg bg-violet-600 hover:bg-violet-500 text-sm font-semibold transition text-white">
+            class="w-full py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-sm font-semibold transition text-white">
             Buka Pengaturan Router
           </button>`;
       } else if (data.mode === 'universal_manual' && data.ok) {

@@ -363,6 +363,7 @@ def _known_identities_from_db() -> Dict[str, Dict]:
                     "hostname": d.hostname or "",
                     "alias": d.alias or "",
                     "status": d.status or "Perangkat Dikenal",
+                    "device_type": d.device_type or "",
                 }
                 for raw in (d.hostname or "", d.alias or ""):
                     key = scanner.normalize_identity_name(raw)
@@ -482,13 +483,32 @@ def _save_devices(devices: List[Dict], known_macs: Dict[str, str]) -> List[Dict]
                 is_gateway = bool(gw_ip and dev["ip"] == gw_ip)
                 existing = session.query(Device).filter(Device.mac == mac).first()
                 if existing:
+                    # Identitas primer = MAC (bukan IP DHCP yang dinamis).
+                    # Perubahan IP pada MAC yang sama dicatat informatif,
+                    # status/is_known/alias/device_type/is_blocked dipertahankan.
+                    if (existing.ip or "") != dev["ip"] and mac != "00:00:00:00:00:00":
+                        logger.info(
+                            "Perubahan IP perangkat dikenal: %s -> %s",
+                            existing.ip, dev["ip"],
+                        )
                     existing.ip = dev["ip"]
-                    existing.hostname = dev.get("hostname", "")
-                    existing.vendor = dev.get("vendor", "")
-                    existing.status = (
-                        "Perangkat Utama (Server)" if is_local else "Perangkat Dikenal"
-                    )
-                    existing.is_known = 1
+                    new_hostname = dev.get("hostname", "")
+                    if new_hostname:
+                        existing.hostname = new_hostname
+                    new_vendor = dev.get("vendor", "")
+                    if new_vendor:
+                        existing.vendor = new_vendor
+                    if is_local:
+                        existing.status = "Perangkat Utama (Server)"
+                        existing.is_known = 1
+                    elif is_gateway or existing.is_known:
+                        existing.status = "Perangkat Dikenal"
+                        existing.is_known = 1
+                    else:
+                        # Perangkat belum dipercaya tetap "Perangkat Asing"
+                        # hingga pemilik menandainya Dikenal — tidak ada
+                        # auto-trust dan tidak ada alert ulang.
+                        existing.status = "Perangkat Asing"
                     existing.last_seen = datetime.now(timezone.utc)
                 else:
                     identity = dev.get("identity_match") or {}
@@ -506,6 +526,7 @@ def _save_devices(devices: List[Dict], known_macs: Dict[str, str]) -> List[Dict]
                         vendor=dev.get("vendor", ""),
                         status=status,
                         alias=identity.get("alias", ""),
+                        device_type=identity.get("device_type", ""),
                         is_known=0 if status == "Perangkat Asing" else 1,
                         first_seen=datetime.now(timezone.utc),
                         last_seen=datetime.now(timezone.utc),
@@ -2556,10 +2577,12 @@ def _get_device_ids(ip: str = "", mac: str = "", device_id: int = 0):
         q = session.query(Device)
         if device_id:
             q = q.filter(Device.id == device_id)
+        elif mac:
+            # MAC adalah identitas primer — IP DHCP bersifat dinamis
+            # dan dapat berpindah antar perangkat.
+            q = q.filter(Device.mac == mac.upper())
         elif ip:
             q = q.filter(Device.ip == ip)
-        elif mac:
-            q = q.filter(Device.mac == mac.upper())
         else:
             return None
         dev = q.first()
@@ -2647,14 +2670,19 @@ def _unblock_device_core(ip: str, mac: str = "", device_id: int = 0) -> Dict:
 # Callback Telegram tambahan v13 (/top /audit /trust /alias /wake /cleanup)
 # ---------------------------------------------------------------------
 def _find_device(ip: str = "", mac: str = "") -> Optional[Dict]:
-    """Cari perangkat di cache berdasarkan IP atau MAC."""
+    """Cari perangkat di cache — MAC diprioritaskan (identitas primer),
+    IP DHCP hanya fallback karena dapat berpindah antar perangkat."""
     with _state_lock:
         devices = list(_devices_cache)
-    for d in devices:
-        if ip and d.get("ip") == ip:
-            return d
-        if mac and (d.get("mac") or "").upper() == mac.upper():
-            return d
+    if mac:
+        mac_u = mac.upper()
+        for d in devices:
+            if (d.get("mac") or "").upper() == mac_u:
+                return d
+    if ip:
+        for d in devices:
+            if d.get("ip") == ip:
+                return d
     return None
 
 
