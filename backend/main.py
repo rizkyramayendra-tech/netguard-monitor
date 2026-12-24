@@ -313,6 +313,7 @@ def _snapshot_state() -> Dict:
         "health": _health_score(),
         "speedtest_history": _speedtest_history(5),
         "ai_quota_exhausted": bool(_settings.get("ai_quota_exhausted")),
+        "upstream": _upstream_snapshot(),
         "settings": {
             "telegram_enabled": _settings.get("telegram_enabled", False),
             "telegram_token": _settings.get("telegram_token", ""),
@@ -1263,9 +1264,45 @@ def _maybe_autoload_router_profile() -> None:
         logger.debug("Auto-load profil router gagal: %s", exc)
 
 
+# ---------------------------------------------------------------------
+# Fingerprint upstream (sumber koneksi) — di-refresh di background
+# ---------------------------------------------------------------------
+_upstream_state: Dict = {"at": 0.0, "data": {}}
+_UPSTREAM_REFRESH_SEC = 120
+
+
+def _upstream_snapshot() -> Dict:
+    """Snapshot fingerprint upstream terakhir (non-blocking)."""
+    data = _upstream_state.get("data") or {}
+    if data.get("ok"):
+        return dict(data)
+    return {"ok": False, "source_category": "unknown",
+            "source_label": "Sumber Tidak Diketahui",
+            "brand_model": "", "topology_path": "",
+            "connection_medium": "", "confidence": 0,
+            "signals_detected": []}
+
+
+def _maybe_refresh_upstream() -> None:
+    """Picu fingerprint upstream di thread latar bila cache basi."""
+    if time.time() - _upstream_state.get("at", 0) < _UPSTREAM_REFRESH_SEC:
+        return
+    _upstream_state["at"] = time.time()  # anti-stampede
+
+    def _worker() -> None:
+        try:
+            data = router_control.fingerprint_upstream()
+            _upstream_state["data"] = data
+        except Exception as exc:
+            logger.debug("Refresh fingerprint upstream gagal: %s", exc)
+
+    threading.Thread(target=_worker, name="netguard-upstream", daemon=True).start()
+
+
 def _perform_scan() -> List[Dict]:
     """Jalankan satu siklus scan ARP + simpan hasil (blocking, untuk thread)."""
     _maybe_autoload_router_profile()
+    _maybe_refresh_upstream()
     known_macs = _known_macs_from_db()
     known_hosts = _known_identities_from_db()
     result = scanner.scan_and_classify(known_macs, known_hosts)
@@ -1302,6 +1339,7 @@ async def scan_loop() -> None:
 
             # Auto-switch profil router multi-lokasi (v14)
             await loop.run_in_executor(None, _maybe_autoload_router_profile)
+            await loop.run_in_executor(None, _maybe_refresh_upstream)
 
             # Jalankan scan di thread terpisah (blocking I/O)
             known_macs = await loop.run_in_executor(None, _known_macs_from_db)

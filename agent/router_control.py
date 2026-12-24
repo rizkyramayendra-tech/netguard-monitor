@@ -103,11 +103,552 @@ def detect_gateway_info() -> Dict:
             out["suggested_mode"] = "universal"
         else:
             out["suggested_mode"] = "universal"
+        # Fingerprint upstream multi-signal (cached 120 dtk)
+        try:
+            up = fingerprint_upstream()
+            out["upstream"] = up
+            # Mode disarankan ikut kategori fingerprint
+            cat = up.get("source_category", "")
+            if cat == "mikrotik":
+                out["suggested_mode"] = "mikrotik"
+        except Exception:
+            pass
         out["ok"] = True
     except Exception as exc:
         logger.warning("Deteksi router gagal: %s", exc)
         out["error"] = str(exc)
     return out
+
+
+# ---------------------------------------------------------------------
+# Mesin fingerprint infrastruktur upstream (v14.1)
+# ---------------------------------------------------------------------
+_UPSTREAM_PORTS = (8728, 8729, 8291, 22, 80, 443, 7547, 62078, 139, 445, 53)
+_UPSTREAM_PORT_NAMES = {
+    8728: "MikroTik API", 8729: "MikroTik API-SSL", 8291: "Winbox",
+    22: "SSH", 80: "Web Admin HTTP", 443: "Web Admin HTTPS",
+    7547: "TR-069 (CPE WAN)", 62078: "iPhone Sync (iOS)",
+    139: "NetBIOS/SMB", 445: "SMB", 53: "DNS",
+}
+
+_ONT_VENDORS = ("huawei", "zte", "fiberhome", "nokia", "alcatel", "dasan",
+                "ruijie", "hioso", "cdata", "vsol", "gpon", "calix")
+_CONSUMER_VENDORS = ("tp-link", "tp link", "asus", "ubiquiti", "ubnt",
+                     "d-link", "dlink", "tenda", "mercusys", "netgear",
+                     "linksys", "netcore", "totolink", "xiaomi", "openwrt",
+                     "netis", "tenda", "cudy", "gl-inet", "grandstream")
+_MIKROTIK_VENDORS = ("mikrotik", "routerboard", "mellow hit")
+_SWITCH_VENDORS = ("cisco", "hewlett packard", "aruba", "juniper", "zyxel",
+                   "avaya", "extreme networks", "ruijie", "h3c", "d-link",
+                   "netgear", "tp-link", "ubiquiti")
+_VM_VENDORS = ("vmware", "virtualbox", "innotek", "parallels", "qemu",
+               "xen", "virtual", "docker", "proxmox", "red hat", "oracle",
+               "microsoft hyper-v", "00:15:5d")
+_AP_VENDORS = ("ubiquiti", "tp-link", "netgear", "linksys", "asus",
+               "tenda", "mercusys", "d-link", "netis", "avm", "fritz!box",
+               "zyxel", "cudy", "gl-inet")
+
+_UPSTREAM_CACHE: Dict = {"at": 0.0, "data": None}
+_UPSTREAM_TTL = 120.0
+
+
+def _is_laa_mac(mac: str) -> bool:
+    """Bit locally-administered (bit ke-2 oktet pertama) = MAC acak/virtual."""
+    try:
+        first = int(mac.split(":")[0], 16)
+        return bool(first & 0x02)
+    except (ValueError, IndexError):
+        return False
+
+
+def _http_probe(ip: str, port: int, timeout: float = 1.0) -> Dict:
+    """Ambil <title> + header Server dari halaman admin HTTP/HTTPS."""
+    out: Dict = {"ok": False, "title": "", "server": "", "body": ""}
+    try:
+        import http.client
+        import ssl
+        if port == 443:
+            ctx = ssl.create_default_context()
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+            conn = http.client.HTTPSConnection(ip, port, timeout=timeout, context=ctx)
+        else:
+            conn = http.client.HTTPConnection(ip, port, timeout=timeout)
+        conn.request("GET", "/", headers={"User-Agent": "NetGuard/14.1"})
+        resp = conn.getresponse()
+        body = resp.read(8192).decode("utf-8", errors="ignore")
+        out["server"] = resp.getheader("Server") or ""
+        out["ok"] = resp.status < 500
+        import re as _re
+        m = _re.search(r"<title[^>]*>(.*?)</title>", body, _re.I | _re.S)
+        if m:
+            out["title"] = _re.sub(r"\s+", " ", m.group(1)).strip()[:120]
+        out["body"] = body[:4000]
+        conn.close()
+    except Exception:
+        pass
+    return out
+
+
+def _ssdp_probe(ip: str, timeout: float = 1.2) -> Dict:
+    """Unicast M-SEARCH SSDP ke gateway; parse ST/SERVER/LOCATION."""
+    out: Dict = {"ok": False, "st": "", "server": "", "location": ""}
+    try:
+        msg = (
+            "M-SEARCH * HTTP/1.1\r\nHOST: %s:1900\r\n"
+            "MAN: \"ssdp:discover\"\r\nMX: 1\r\nST: ssdp:all\r\n\r\n" % ip
+        )
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.settimeout(timeout)
+            sock.sendto(msg.encode(), (ip, 1900))
+            data, _ = sock.recvfrom(8192)
+        text = data.decode("utf-8", errors="ignore")
+        headers = {}
+        for line in text.split("\r\n"):
+            if ":" in line:
+                k, v = line.split(":", 1)
+                headers[k.strip().upper()] = v.strip()
+        out["st"] = headers.get("ST", "")
+        out["server"] = headers.get("SERVER", "")
+        out["location"] = headers.get("LOCATION", "")
+        out["ok"] = bool(out["st"] or out["server"])
+        # Ambil device description XML (manufacturer/modelName/deviceType)
+        loc = out["location"]
+        if loc.startswith("http"):
+            import urllib.request
+            try:
+                req = urllib.request.Request(loc, headers={"User-Agent": "NetGuard/14.1"})
+                xml = urllib.request.urlopen(req, timeout=1.2).read(16384).decode(
+                    "utf-8", errors="ignore")
+                out["xml"] = xml
+                import re as _re
+                for tag, key in (("deviceType", "devicetype"),
+                                 ("manufacturer", "manufacturer"),
+                                 ("modelName", "modelname"),
+                                 ("modelNumber", "modelnumber"),
+                                 ("friendlyName", "friendlyname")):
+                    m = _re.search(r"<%s>(.*?)</%s>" % (tag, tag), xml, _re.I | _re.S)
+                    if m:
+                        out[key] = _re.sub(r"\s+", " ", m.group(1)).strip()[:120]
+            except Exception:
+                pass
+    except Exception:
+        pass
+    return out
+
+
+def _mdns_probe(ip: str, timeout: float = 1.0) -> Dict:
+    """Query mDNS/Bonjour minimal ke gateway (PTR _services._dns-sd)."""
+    out: Dict = {"ok": False, "services": []}
+    try:
+        # DNS query header + pertanyaan PTR _services._dns-sd._udp.local
+        qname = b""
+        for part in "_services._dns-sd._udp.local".split("."):
+            qname += bytes([len(part)]) + part.encode()
+        qname += b"\x00"
+        query = (
+            b"\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00" +
+            qname + b"\x00\x0c\x00\x01"
+        )
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.settimeout(timeout)
+            sock.sendto(query, (ip, 5353))
+            data, _ = sock.recvfrom(8192)
+        out["ok"] = len(data) > 12
+        # Ekstrak nama layanan dari jawaban (kasar, ASCII saja)
+        import re as _re
+        names = _re.findall(rb"[ -~]{4,60}", data)
+        for n in names:
+            s = n.decode("ascii", errors="ignore")
+            if "_" in s and ("._tcp" in s or "._udp" in s):
+                out["services"].append(s[:80])
+        out["services"] = list(dict.fromkeys(out["services"]))[:12]
+    except Exception:
+        pass
+    return out
+
+
+def _ping_ttl(ip: str, timeout_ms: int = 900) -> Dict:
+    """Ping sekali untuk TTL (petunjuk OS) + hop count ke 1.1.1.1."""
+    out: Dict = {"ok": False, "ttl": 0, "rtt_ms": 0.0,
+                 "ext_ttl": 0, "ext_hops": 0}
+    try:
+        import subprocess
+        import re as _re
+        for target, key in ((ip, "ttl"), ("1.1.1.1", "ext_ttl")):
+            try:
+                r = subprocess.run(
+                    ["ping", "-n", "1", "-w", str(timeout_ms), target],
+                    capture_output=True, text=True, timeout=3)
+                m = _re.search(r"TTL=(\d+)", r.stdout or "")
+                mm = _re.search(r"(?:time[=<]|Average)[^\d]*(\d+)\s*ms", r.stdout or "")
+                if m:
+                    out[key] = int(m.group(1))
+                    if key == "ttl" and mm:
+                        out["rtt_ms"] = float(mm.group(1))
+                    out["ok"] = True
+            except Exception:
+                continue
+        # Hop count perkiraan dari TTL balasan (TTL awal umum 64/128/255)
+        if out["ext_ttl"]:
+            for base in (255, 128, 64):
+                if out["ext_ttl"] <= base:
+                    out["ext_hops"] = base - out["ext_ttl"]
+                    break
+    except Exception:
+        pass
+    return out
+
+
+def _tracert_hops(timeout: float = 5.0) -> List[str]:
+    """Daftar hop IP dari tracert terbatas ke 1.1.1.1 (maks 4 hop)."""
+    import subprocess
+    import re as _re
+    hops: List[str] = []
+    try:
+        r = subprocess.run(
+            ["tracert", "-d", "-h", "4", "-w", "500", "1.1.1.1"],
+            capture_output=True, text=True, timeout=timeout)
+        for line in (r.stdout or "").splitlines():
+            m = _re.match(r"^\s*\d+\s.*?(\d{1,3}(?:\.\d{1,3}){3})", line)
+            if m and "Tracing" not in line:
+                hops.append(m.group(1))
+    except Exception:
+        pass
+    return hops
+
+
+def _iface_medium() -> str:
+    """Medium koneksi lokal: Wi-Fi / Ethernet / USB / VPN / Virtual."""
+    try:
+        from agent import config as _cfg
+        name = (_cfg.interface_hint() or "").lower()
+    except Exception:
+        name = ""
+    if any(k in name for k in ("wi-fi", "wifi", "wireless", "wlan")):
+        return "Wi-Fi"
+    if any(k in name for k in ("rndis", "usb", "tether")):
+        return "USB Tethering"
+    if any(k in name for k in ("tap", "tun", "vpn", "wireguard", "openvpn",
+                               "zerotier", "tailscale", "ppp")):
+        return "VPN"
+    if any(k in name for k in ("vethernet", "vmware", "virtualbox", "hyper-v",
+                               "vmnet", "docker", "wsl", "loopback")):
+        return "Virtual"
+    if "ethernet" in name:
+        return "Kabel (Ethernet)"
+    return "Tidak diketahui"
+
+
+def _ip_kind(ip: str, local_subnet: str) -> str:
+    """Klasifikasi kasar peran sebuah IP dalam topologi."""
+    if not ip:
+        return ""
+    import ipaddress
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return ""
+    if addr.is_loopback or addr.is_link_local:
+        return ""
+    if not addr.is_private:
+        return "Publik (ISP)"
+    try:
+        if addr in ipaddress.ip_network(local_subnet, strict=False):
+            return "Gateway Lokal"
+    except Exception:
+        pass
+    return "Internal/Router"
+
+
+def fingerprint_upstream(force: bool = False) -> Dict:
+    """Analisis multi-sinyal sumber koneksi upstream.
+
+    Hasil di-cache 120 detik agar /api/state tetap cepat.
+    """
+    now = time.time()
+    cached = _UPSTREAM_CACHE.get("data")
+    if not force and cached and (now - _UPSTREAM_CACHE.get("at", 0)) < _UPSTREAM_TTL:
+        return dict(cached)
+
+    out: Dict = {
+        "ok": False, "source_category": "unknown",
+        "source_label": "Sumber Tidak Dikenal",
+        "brand_model": "", "topology_path": "", "connection_medium": "",
+        "confidence": 0, "signals_detected": [], "gateway_ip": "",
+        "gateway_mac": "", "gateway_vendor": "", "tracert_hops": [],
+    }
+    try:
+        from agent import scanner as _scanner
+        from concurrent.futures import ThreadPoolExecutor
+
+        gw = _scanner.detect_gateway() or ""
+        if not gw:
+            return out
+        out["gateway_ip"] = gw
+        try:
+            out["gateway_mac"] = (_scanner._get_arp_cache_mac(gw) or "").upper()
+        except Exception:
+            pass
+        if out["gateway_mac"]:
+            try:
+                out["gateway_vendor"] = _scanner.mac_vendor(out["gateway_mac"])
+            except Exception:
+                pass
+
+        subnet = ""
+        local_ip = ""
+        try:
+            local_ip = _scanner._local_ip()
+            import ipaddress
+            subnet = str(ipaddress.ip_network(f"{local_ip}/24", strict=False))
+        except Exception:
+            pass
+        gw_prefix = ".".join(gw.split(".")[:3]) + "."
+        vendor_l = (out["gateway_vendor"] or "").lower()
+        mac_laa = _is_laa_mac(out["gateway_mac"])
+
+        # ---- Probe paralel (semua dengan timeout pendek) ----
+        jobs = {}
+        with ThreadPoolExecutor(max_workers=10) as pool:
+            for p in _UPSTREAM_PORTS:
+                jobs[f"port_{p}"] = pool.submit(_probe_tcp, gw, p, 0.55)
+            jobs["http80"] = pool.submit(_http_probe, gw, 80, 1.0)
+            jobs["http443"] = pool.submit(_http_probe, gw, 443, 1.0)
+            jobs["ssdp"] = pool.submit(_ssdp_probe, gw, 1.2)
+            jobs["mdns"] = pool.submit(_mdns_probe, gw, 1.0)
+            jobs["ping"] = pool.submit(_ping_ttl, gw)
+            jobs["tracert"] = pool.submit(_tracert_hops, 6.5)
+            results = {k: f.result() for k, f in jobs.items()}
+
+        open_ports = {int(k.split("_")[1]) for k, v in results.items()
+                      if k.startswith("port_") and v}
+        http80 = results.get("http80") or {}
+        http443 = results.get("http443") or {}
+        ssdp = results.get("ssdp") or {}
+        mdns = results.get("mdns") or {}
+        ping = results.get("ping") or {}
+        tracert = results.get("tracert") or []
+        out["tracert_hops"] = tracert
+
+        http_title = (http80.get("title") or http443.get("title") or "").lower()
+        http_server = ((http80.get("server") or "") + " " +
+                       (http443.get("server") or "")).lower()
+        ssdp_text = " ".join(str(ssdp.get(k, "")) for k in
+                             ("st", "server", "devicetype", "manufacturer",
+                              "modelname")).lower()
+        ssdp_xml = (ssdp.get("xml") or "").lower()
+        mdns_text = " ".join(mdns.get("services") or []).lower()
+        all_text = " ".join([http_title, http_server, ssdp_text, ssdp_xml,
+                             mdns_text, vendor_l])
+
+        signals: List[str] = []
+        scores: Dict[str, int] = {}
+
+        def sig(cat: str, text: str, weight: int = 1):
+            scores[cat] = scores.get(cat, 0) + weight
+            signals.append(text)
+
+        # ---------- Sinyal per kategori ----------
+        # 1. Hotspot iPhone/iOS
+        if gw.startswith("172.20.10."):
+            sig("ios_hotspot", "Subnet khas hotspot iPhone (172.20.10.x)", 4)
+        if 62078 in open_ports:
+            sig("ios_hotspot", "Port 62078 (iPhone sync) terbuka", 4)
+        if "iphone" in all_text or "ios" in all_text or "apple" in vendor_l \
+                or "apple" in all_text:
+            sig("ios_hotspot", "Tanda tangan Apple (OUI/mDNS/HTTP)", 2)
+        if mac_laa and ("apple" in vendor_l or gw.startswith("172.20.10.")):
+            sig("ios_hotspot", "MAC locally-administered khas tethering iOS", 2)
+
+        # 2. Hotspot Android
+        android_subnets = ("192.168.43.", "192.168.225.", "192.168.129.")
+        if gw_prefix in android_subnets or gw.startswith(android_subnets):
+            sig("android_hotspot", "Subnet khas tethering Android", 4)
+        if mac_laa and gw.split(".")[0] == "10":
+            sig("android_hotspot", "Subnet 10.x + MAC acak khas tethering HP", 3)
+        if mac_laa and vendor_l in ("", "vendor tidak diketahui") and \
+                not any(s in all_text for s in ("routeros", "tp-link", "asus")):
+            sig("android_hotspot", "MAC gateway acak (LAA) tanpa vendor router", 1)
+
+        # 3. Hotspot Laptop/PC (ICS)
+        if gw_prefix in ("192.168.137.", "192.168.2."):
+            sig("pc_hotspot", "Subnet khas Internet Connection Sharing", 4)
+        if open_ports & {139, 445}:
+            sig("pc_hotspot", "Port SMB/NetBIOS (139/445) terbuka — OS desktop", 3)
+        if ping.get("ttl") == 128:
+            sig("pc_hotspot", "TTL 128 khas Windows", 1)
+
+        # 4. Modem/ONT ISP
+        isp_subnets = ("192.168.1.", "192.168.18.", "192.168.100.")
+        if gw_prefix in isp_subnets:
+            sig("ont_isp", "Subnet gateway khas modem/ONT ISP", 2)
+        if any(v in vendor_l for v in _ONT_VENDORS):
+            sig("ont_isp", f"Vendor OUI ONC/ISP: {out['gateway_vendor']}", 3)
+        if 7547 in open_ports:
+            sig("ont_isp", "Port TR-069 (7547) terbuka — CPE ISP", 4)
+        if any(k in all_text for k in ("gpon", "ont", "fiberhome", "huawei",
+                                       "zte", "nokia", "alcatel", "dasan",
+                                       "internet connection", "wifi-ont")):
+            sig("ont_isp", "Judul/banner halaman admin khas ONT ISP", 2)
+
+        # 5. MikroTik
+        if open_ports & {8728, 8729, 8291}:
+            sig("mikrotik", "Port API/Winbox MikroTik terbuka", 5)
+        if any(v in vendor_l for v in _MIKROTIK_VENDORS) or \
+                "routeros" in all_text or "mikrotik" in all_text:
+            sig("mikrotik", "Vendor/title RouterOS terdeteksi", 4)
+        if "winbox" in all_text:
+            sig("mikrotik", "Banner Winbox ditemukan", 3)
+
+        # 6. Router konsumen/enterprise
+        if any(v in vendor_l for v in _CONSUMER_VENDORS):
+            sig("consumer_router", f"Vendor OUI router konsumen: {out['gateway_vendor']}", 3)
+        consumer_hits = [k for k in ("tp-link", "asus", "router", "wireless",
+                                     "openwrt", "dd-wrt", "netgear", "linksys",
+                                     "d-link", "tenda", "mercury", "mercusys",
+                                     "ubiquiti", "unifi", "cisco", "zyxel",
+                                     "netis", "totolink", "cudy") if k in all_text]
+        if consumer_hits:
+            sig("consumer_router", "Judul/UPnP signature router konsumen", 2)
+        if 53 in open_ports and 80 in open_ports and \
+                not (open_ports & {8728, 8729, 8291, 7547, 62078}):
+            sig("consumer_router", "Port DNS+Web Admin pola router rumahan", 1)
+
+        # 7. Mesh Wi-Fi / AP / Repeater
+        if any(k in ssdp_text + mdns_text + http_title for k in
+               ("wlanaccesspointdevice", "wireless ap", "access point",
+                "repeater", "mesh", "extender", "orbi", "deco", "eero")):
+            sig("mesh_ap", "Signature Access Point/Repeater/Mesh (UPnP/mDNS)", 4)
+        if any(v in vendor_l for v in _AP_VENDORS) and \
+                not (open_ports & {8728, 8729, 8291, 7547}):
+            sig("mesh_ap", "Vendor OUI perangkat AP/Wi-Fi", 1)
+        # Multi-hop: gateway lokal di hop-1, upstream beda di hop-2
+        if len(tracert) >= 2 and tracert[0] == gw and tracert[1] != gw:
+            sig("mesh_ap", "Topologi multi-hop: hop-2 berbeda dari gateway", 2)
+
+        # 8. Switch / Managed Bridge
+        if any(v in vendor_l for v in _SWITCH_VENDORS) and \
+                any(k in all_text for k in ("switch", "bridge", "managed",
+                                            "jetdirect", "snmp")):
+            sig("switch_managed", "Signature switch/bridge terkelola", 4)
+        if any(v in vendor_l for v in ("cisco", "aruba", "juniper", "h3c",
+                                       "avaya", "extreme")):
+            sig("switch_managed", "Vendor OUI perangkat jaringan enterprise", 2)
+
+        # 9. USB Tethering / MiFi
+        if gw_prefix in ("192.168.8.", "192.168.0."):
+            sig("usb_mifi", "Subnet khas MiFi (192.168.8.x/0.x)", 3)
+        if "hilink" in all_text or "mobile wifi" in all_text or \
+                "mifi" in all_text:
+            sig("usb_mifi", "Signature Huawei HiLink / MiFi", 4)
+        med_hint = _iface_medium()
+        if med_hint == "USB Tethering":
+            sig("usb_mifi", "Interface RNDIS/USB tethering terdeteksi", 4)
+        if ping.get("ttl") == 64 and not (open_ports & {80, 443}) and \
+                not (open_ports & {8728, 8729, 8291}):
+            sig("usb_mifi", "TTL 64 tanpa port manajemen — perangkat mobile/USB", 1)
+
+        # 10. VPN / VM / Container Bridge
+        if any(v in vendor_l for v in _VM_VENDORS) or \
+                "00:15:5d" in out["gateway_mac"].lower():
+            sig("vpn_vm", "OUI MAC virtual (VMware/Hyper-V/dll)", 5)
+        if med_hint in ("VPN", "Virtual"):
+            sig("vpn_vm", f"Interface lokal bertipe {med_hint}", 4)
+
+        out["connection_medium"] = med_hint if med_hint != "Tidak diketahui" else ""
+
+        # ---- Pilih kategori terbaik ----
+        if scores:
+            best_cat = max(scores, key=scores.get)
+            best_score = scores[best_cat]
+            total = sum(scores.values())
+            confidence = min(97, int(45 + 18 * best_score +
+                                     10 * (best_score / max(total, 1))))
+            cat_meta = {
+                "ios_hotspot": ("Hotspot HP (iPhone / iOS)", " tethering"),
+                "android_hotspot": ("Hotspot HP (Android)", " tethering"),
+                "pc_hotspot": ("Hotspot Laptop / PC", " Internet Sharing"),
+                "ont_isp": ("Modem / ONT Internet Fiber", " fiber ISP"),
+                "mikrotik": ("Router MikroTik (RouterOS)", ""),
+                "consumer_router": ("Router Konsumen / Enterprise", ""),
+                "mesh_ap": ("Mesh Wi-Fi / Access Point", ""),
+                "switch_managed": ("Switch / Managed Bridge", ""),
+                "usb_mifi": ("USB Tethering / Modem USB / Pocket Wi-Fi", ""),
+                "vpn_vm": ("VPN / Virtual Machine / Container", ""),
+            }
+            label, med_suffix = cat_meta.get(best_cat, ("Router / Gateway", ""))
+            out["source_category"] = best_cat
+            out["source_label"] = label
+            # Medium koneksi: interface lokal + penanda tethering
+            base_med = med_hint if med_hint not in ("", "Tidak diketahui") else ""
+            if med_suffix.strip() == "tethering":
+                out["connection_medium"] = (base_med + " • tethering HP") \
+                    if base_med else "Tethering HP"
+            else:
+                out["connection_medium"] = base_med or "Tidak diketahui"
+            out["confidence"] = confidence
+
+            # brand/model
+            brand = out["gateway_vendor"] if out["gateway_vendor"] not in (
+                "", "Vendor Tidak Diketahui") else ""
+            model = ""
+            for src in (ssdp.get("modelname"), ssdp.get("manufacturer"),
+                        http80.get("title"), http443.get("title")):
+                if src:
+                    model = src
+                    break
+            parts = [p for p in (brand, model) if p]
+            out["brand_model"] = " — ".join(dict.fromkeys(parts))[:140]
+
+            # topologi
+            hops_desc = [f"{local_ip or 'Perangkat'} (PC)"]
+            hops_desc.append(f"{gw} ({label})")
+            for h in tracert[1:3]:
+                kind = _ip_kind(h, subnet or "")
+                hops_desc.append(f"{h} ({kind or 'hop'})")
+            if ping.get("ext_hops") or (len(tracert) > 1):
+                hops_desc.append("Internet / ISP")
+            elif ping.get("ext_hops") == 0 and ping.get("ext_ttl"):
+                hops_desc.append("Internet / ISP")
+            out["topology_path"] = " → ".join(hops_desc)
+        else:
+            # Fallback: gateway standar dengan port manajemen
+            out["source_category"] = "consumer_router"
+            out["source_label"] = "Router / Gateway"
+            out["connection_medium"] = med_hint if med_hint != "Tidak diketahui" else ""
+            out["confidence"] = 35
+            if tracert:
+                hops_desc = [f"{local_ip or 'Perangkat'} (PC)", f"{gw} (Router/Gateway)"]
+                for h in tracert[1:3]:
+                    hops_desc.append(f"{h} ({_ip_kind(h, subnet or '') or 'hop'})")
+                hops_desc.append("Internet / ISP")
+                out["topology_path"] = " → ".join(hops_desc)
+            else:
+                out["topology_path"] = f"{local_ip or 'Perangkat'} → {gw} → Internet"
+
+        out["ok"] = True
+        out["signals_detected"] = signals[:10]
+    except Exception as exc:
+        logger.warning("Fingerprint upstream gagal: %s", exc)
+        out["error"] = str(exc)
+
+    _UPSTREAM_CACHE["at"] = now
+    _UPSTREAM_CACHE["data"] = dict(out)
+    return dict(out)
+
+
+def upstream_cached() -> Dict:
+    """Versi cache-only untuk /api/state (tidak pernah blocking >TTL)."""
+    data = _UPSTREAM_CACHE.get("data")
+    if data and (time.time() - _UPSTREAM_CACHE.get("at", 0)) < _UPSTREAM_TTL * 4:
+        return dict(data)
+    # Cache kosong/kedaluwarsa parah: fingerprint cepat tanpa tracert
+    try:
+        return fingerprint_upstream(force=True)
+    except Exception:
+        return {"ok": False, "source_label": "Sumber Tidak Diketahui",
+                "confidence": 0, "signals_detected": []}
 
 
 def _profile_key(gateway_ip: str, gateway_mac: str = "") -> str:

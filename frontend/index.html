@@ -71,6 +71,20 @@
     html.light .divide-slate-800\/60 > * + * { border-color: #e2e8f0 !important; }
     html.light input.alias-input:hover, html.light input.alias-input:focus { background: #fff; border-color: #cbd5e1; }
     html.light #device-search { background: #fff; }
+    /* Banner kuota AI: kontras tinggi di Light & Dark Mode */
+    html.light #ai-quota-banner {
+      background: #fef3c7 !important; border-color: #f59e0b !important;
+    }
+    html.light #ai-quota-banner > div { color: #78350f !important; }
+    html.light #ai-quota-banner > svg { color: #b45309 !important; }
+    html.light #ai-quota-banner > button { color: #78350f !important; }
+    html:not(.light) #ai-quota-banner {
+      background: rgba(120,53,15,.25) !important;
+      border-color: rgba(245,158,11,.45) !important;
+    }
+    html:not(.light) #ai-quota-banner > div { color: #fef3c7 !important; }
+    html:not(.light) #ai-quota-banner > svg { color: #fbbf24 !important; }
+    html:not(.light) #ai-quota-banner > button { color: #fef3c7 !important; }
     html.light ::-webkit-scrollbar-thumb { background: #cbd5e1; }
     html.light .bg-slate-800.text-slate-400 { background: #e2e8f0 !important; }
 
@@ -586,6 +600,8 @@
           Packet Loss: <span id="router-loss" class="font-mono">--%</span>
           &nbsp;•&nbsp; IP: <span id="router-ip" class="font-mono">--</span>
         </p>
+        <div id="router-src" class="text-[11px] font-medium text-sky-400 mt-1.5 truncate" title="">--</div>
+        <div id="router-topo" class="text-[10px] text-slate-500 mt-0.5 truncate" title=""></div>
       </div>
 
       <div class="rounded-xl border border-slate-800 bg-slate-900 p-5">
@@ -740,9 +756,13 @@
 
         <!-- Pencarian & Filter -->
         <div class="flex flex-col sm:flex-row gap-2 mb-4">
-          <input id="device-search" type="text" placeholder="Cari nama, IP, atau MAC..."
-            class="flex-1 px-3 py-2 rounded-lg bg-slate-800/70 border border-slate-700 text-sm placeholder-slate-500 focus:outline-none focus:border-emerald-500"
-            oninput="applyDeviceFilter()" />
+          <form role="search" autocomplete="off" onsubmit="return false" class="flex-1 flex">
+            <input id="device-search" type="search" name="device-filter-q" autocomplete="off"
+              readonly onfocus="this.removeAttribute('readonly')"
+              placeholder="Cari nama, IP, atau MAC..."
+              class="w-full px-3 py-2 rounded-lg bg-slate-800/70 border border-slate-700 text-sm placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+              oninput="applyDeviceFilter()" />
+          </form>
           <div class="flex gap-1.5">
             <button onclick="setFilter('all')" id="pill-all" class="pill px-3 py-2 rounded-lg text-xs font-semibold bg-slate-800 border border-slate-700 text-slate-400">Semua</button>
             <button onclick="setFilter('online')" id="pill-online" class="pill px-3 py-2 rounded-lg text-xs font-semibold bg-emerald-500/20 border border-emerald-500/40 text-emerald-300">Online</button>
@@ -1246,6 +1266,20 @@
     document.getElementById('overall-detail').textContent = diag.detail || '';
 
     renderTarget('router', targets.router);
+
+    // Fingerprint upstream (sumber koneksi) — kartu Router/Gateway
+    const up = state.upstream || {};
+    if (up.ok) {
+      const srcEl = document.getElementById('router-src');
+      const topoEl = document.getElementById('router-topo');
+      srcEl.textContent = `Sumber: ${up.source_label || '-'}` +
+        (up.brand_model ? ` • ${up.brand_model}` : '') +
+        (up.connection_medium ? ` • ${up.connection_medium}` : '') +
+        (up.confidence ? ` • ${up.confidence}%` : '');
+      srcEl.title = srcEl.textContent;
+      topoEl.textContent = up.topology_path || '';
+      topoEl.title = up.topology_path || '';
+    }
     const dnsTargets = Object.entries(targets).filter(([k]) => k !== 'router');
     if (dnsTargets.length) {
       const reachable = dnsTargets.filter(([,t]) => t.reachable);
@@ -1710,6 +1744,11 @@
     deviceQuery = document.getElementById('device-search').value;
     renderDevices(devicesCache);
   }
+  // Bersihkan nilai yang mungkin diisi autofill browser saat load
+  (function () {
+    const ds = document.getElementById('device-search');
+    if (ds && ds.value) { ds.value = ''; deviceQuery = ''; }
+  })();
 
   // ======================================================================
   // v13: Segmented Tabs, Durasi Online, PIN Lock, Backup/Restore
@@ -1908,6 +1947,14 @@
       ${d.alias && d.hostname ? `<div class="text-[10px] text-slate-500 truncate">host: ${esc(d.hostname)}</div>` : ''}
       ${showVendor ? `<div class="text-[10px] text-slate-500 truncate">${esc(vend)}</div>` : ''}
       ${d.os_hint ? `<div class="text-[10px] text-sky-400/90 truncate">${esc(d.os_hint)}</div>` : ''}
+      ${(() => {
+        const isGw = d.device_type === 'router' || (d.hostname || '') === 'Router/Gateway';
+        const up = (lastState && lastState.upstream && lastState.upstream.ok) ? lastState.upstream : null;
+        if (!isGw || !up) return '';
+        const src = `Sumber: ${up.source_label || '-'}` +
+          (up.brand_model ? ` • ${up.brand_model}` : '');
+        return `<div class="text-[10px] text-sky-400/90 truncate" title="${esc(up.topology_path || src)}">${esc(src)}</div>`;
+      })()}
       ${durBadge(d)}
       <div class="text-[10px] text-slate-400 font-mono truncate">${esc(d.mac || '')}</div>
       <input class="alias-input w-full text-[11px] text-slate-300 mt-1 px-1 py-0.5 rounded"
@@ -2662,12 +2709,27 @@
       }
       const ports = (d.ports || []).filter(p => p.open)
         .map(p => `${p.port} (${p.name})`).join(', ') || 'tidak ada port manajemen terbuka';
-      info.innerHTML =
+      let html =
         `<div>Gateway: <b class="text-slate-200 font-mono">${esc(d.gateway_ip)}</b>` +
         (d.gateway_mac ? ` • MAC: <span class="font-mono">${esc(d.gateway_mac)}</span>` : '') +
         (d.gateway_vendor ? ` • ${esc(d.gateway_vendor)}` : '') + '</div>' +
-        `<div>Port terbuka: ${esc(ports)}</div>` +
-        `<div>Saran mode: <b class="text-emerald-400">${d.suggested_mode === 'mikrotik' ? 'MikroTik RouterOS' : 'Universal Multi-Router'}</b></div>`;
+        `<div>Port terbuka: ${esc(ports)}</div>`;
+      // Fingerprint upstream multi-signal (v14.1)
+      const up = d.upstream || {};
+      if (up.ok) {
+        html += `<div class="ng-panel rounded-lg px-3 py-2 mt-2 space-y-1">` +
+          `<div class="text-[11px]"><span class="text-slate-400">Sumber upstream:</span> <b class="text-sky-300">${esc(up.source_label || '-')}</b>` +
+          (up.brand_model ? ` <span class="text-slate-400">• ${esc(up.brand_model)}</span>` : '') + '</div>' +
+          (up.connection_medium ? `<div class="text-[11px]"><span class="text-slate-400">Medium:</span> ${esc(up.connection_medium)}</div>` : '') +
+          (up.topology_path ? `<div class="text-[10px] text-slate-500 font-mono break-all" title="${esc(up.topology_path)}">${esc(up.topology_path)}</div>` : '') +
+          (up.confidence ? `<div class="text-[10px] text-slate-500">Keyakinan klasifikasi: ${up.confidence}%</div>` : '') +
+          ((up.signals_detected || []).length
+            ? `<div class="text-[10px] text-slate-500 pt-1 border-t border-slate-700/50">Sinyal: ${up.signals_detected.map(esc).join(' • ')}</div>`
+            : '') +
+          `</div>`;
+      }
+      html += `<div>Saran mode: <b class="text-emerald-400">${d.suggested_mode === 'mikrotik' ? 'MikroTik RouterOS' : 'Universal Multi-Router'}</b></div>`;
+      info.innerHTML = html;
       // Auto-isi field sesuai mode tersuggestion
       if (d.gateway_ip) {
         document.getElementById('router-gw-url').value = `http://${d.gateway_ip}`;
