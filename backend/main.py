@@ -3127,6 +3127,105 @@ async def api_system_cleanup():
     return {"ok": True, **stats}
 
 
+# ---------------------------------------------------------------------
+# Pemeriksa pembaruan GitHub (rilis terbaru repo)
+# ---------------------------------------------------------------------
+GITHUB_REPO = "rizkyramayendra-tech/netguard-monitor"
+CURRENT_VERSION = "14.0"
+_update_check_cache: Dict = {"ts": 0.0, "data": None}
+_UPDATE_CHECK_TTL = 6 * 3600  # cache 6 jam agar tidak spam GitHub API
+
+
+def _fetch_latest_release() -> Dict:
+    """Ambil rilis terbaru dari GitHub API (timeout pendek, thread-safe)."""
+    import requests
+
+    url = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
+    resp = requests.get(
+        url,
+        headers={"Accept": "application/vnd.github+json"},
+        timeout=4,
+    )
+    if resp.status_code == 404:
+        # Repo belum punya rilis -> tidak ada pembaruan untuk dibandingkan
+        return {"tag": "", "name": "", "url": "", "published_at": "", "no_release": True}
+    resp.raise_for_status()
+    data = resp.json()
+    return {
+        "tag": str(data.get("tag_name") or ""),
+        "name": str(data.get("name") or ""),
+        "url": str(data.get("html_url") or ""),
+        "published_at": str(data.get("published_at") or ""),
+    }
+
+
+def _version_tuple(v: str):
+    """Ubah 'v14.1.2' / '14.1' menjadi tuple angka untuk perbandingan."""
+    digits = "".join(ch if (ch.isdigit() or ch == ".") else " " for ch in str(v))
+    parts = []
+    for tok in digits.split():
+        try:
+            parts.append(int(tok))
+        except ValueError:
+            pass
+    return tuple(parts) or (0,)
+
+
+@app.get("/api/system/update-check")
+async def api_system_update_check():
+    """Periksa apakah ada rilis NetGuard Monitor yang lebih baru di GitHub."""
+    now = time.time()
+    cached = _update_check_cache.get("data")
+    if cached and now - _update_check_cache.get("ts", 0) < _UPDATE_CHECK_TTL:
+        return cached
+
+    loop = asyncio.get_event_loop()
+    try:
+        release = await loop.run_in_executor(None, _fetch_latest_release)
+    except Exception as exc:
+        logger.debug("Update check GitHub gagal: %s", exc)
+        result = {
+            "ok": False,
+            "error": "Tidak dapat terhubung ke GitHub. Periksa koneksi internet.",
+            "current_version": CURRENT_VERSION,
+            "update_available": False,
+        }
+        return result
+
+    if release.get("no_release"):
+        result = {
+            "ok": True,
+            "current_version": CURRENT_VERSION,
+            "latest_version": None,
+            "update_available": False,
+            "note": "Belum ada rilis GitHub; pemantauan versi nonaktif.",
+        }
+        _update_check_cache["ts"] = now
+        _update_check_cache["data"] = result
+        return result
+
+    latest = _version_tuple(release["tag"] or release["name"])
+    current = _version_tuple(CURRENT_VERSION)
+    # Samakan panjang tuple agar perbandingan adil (14.0 vs 14 -> (14,0) > (14,))
+    n = max(len(latest), len(current))
+    latest += (0,) * (n - len(latest))
+    current += (0,) * (n - len(current))
+    update_available = latest > current
+
+    result = {
+        "ok": True,
+        "current_version": CURRENT_VERSION,
+        "latest_version": release["tag"] or release["name"],
+        "release_name": release["name"],
+        "release_url": release["url"],
+        "published_at": release["published_at"],
+        "update_available": update_available,
+    }
+    _update_check_cache["ts"] = now
+    _update_check_cache["data"] = result
+    return result
+
+
 class MonitorSetting(BaseModel):
     enabled: bool = True
 
@@ -3365,10 +3464,29 @@ async def websocket_endpoint(websocket: WebSocket):
 # ---------------------------------------------------------------------
 # Static files (frontend)
 # ---------------------------------------------------------------------
-FRONTEND_DIR = config.ROOT_DIR / "frontend"
+FRONTEND_DIR = config.FRONTEND_DIR
+ICONS_DIR = FRONTEND_DIR / "icons"
 
 if FRONTEND_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
+
+if ICONS_DIR.exists():
+    app.mount("/icons", StaticFiles(directory=str(ICONS_DIR)), name="icons")
+
+
+@app.get("/manifest.json")
+async def serve_manifest():
+    """Sajikan Web App Manifest (PWA)."""
+    return FileResponse(str(FRONTEND_DIR / "manifest.json"), media_type="application/manifest+json")
+
+
+@app.get("/sw.js")
+async def serve_service_worker():
+    """Sajikan Service Worker (PWA offline shell)."""
+    return FileResponse(str(FRONTEND_DIR / "sw.js"), media_type="application/javascript")
+
+
+if FRONTEND_DIR.exists():
 
     @app.get("/")
     async def serve_index():

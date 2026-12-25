@@ -33,6 +33,14 @@ logs/
 netguard_state.json
 netguard_settings.json
 
+# Artefak build PyInstaller / .exe
+*.spec
+_build_tmp/
+
+# Folder kerja sementara aset brand & ikon
+_brand_tmp/
+_icons_tmp/
+
 # File OS / Editor
 .DS_Store
 Thumbs.db

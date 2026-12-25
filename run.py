@@ -14,10 +14,22 @@ import sys
 import webbrowser
 from pathlib import Path
 
-# Pastikan root proyek ada di sys.path agar paket 'agent' & 'backend'
-# dapat diimpor dari mana pun skrip ini dijalankan.
-ROOT_DIR = Path(__file__).resolve().parent
+# Root proyek: saat frozen (.exe), file runtime berada di samping executable;
+# mode Python normal tetap di folder skrip ini.
+FROZEN = getattr(sys, "frozen", False)
+ROOT_DIR = (
+    Path(sys.executable).resolve().parent
+    if FROZEN
+    else Path(__file__).resolve().parent
+)
 sys.path.insert(0, str(ROOT_DIR))
+
+# Mode --noconsole: sys.stdout/sys.stderr bisa None -> arahkan ke devnull
+# agar print() tidak memicu AttributeError.
+if sys.stdout is None:
+    sys.stdout = open(os.devnull, "w", encoding="utf-8")
+if sys.stderr is None:
+    sys.stderr = open(os.devnull, "w", encoding="utf-8")
 
 # Konsol Windows default cp1252 tidak dapat mencetak karakter Unicode;
 # alihkan ke UTF-8 dengan fallback aman.
@@ -71,6 +83,21 @@ def _lan_ip() -> str:
         return "127.0.0.1"
 
 
+def _port_in_use(port: int) -> bool:
+    """True bila port sudah di-bind proses lain (instance ganda)."""
+    import socket
+
+    for host in ("127.0.0.1", "0.0.0.0"):
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+                sock.settimeout(0.5)
+                if sock.connect_ex((host, port)) == 0:
+                    return True
+        except OSError:
+            pass
+    return False
+
+
 def main() -> None:
     _print_banner()
 
@@ -84,6 +111,17 @@ def main() -> None:
 
     host = os.getenv("BACKEND_HOST", "0.0.0.0")
     port = config.BACKEND_PORT
+
+    # Single-instance guard: bila NetGuard sudah berjalan, cukup buka
+    # dashboard di browser lalu keluar bersih (tanpa crash/traceback).
+    if _port_in_use(port):
+        print(f"[*] NetGuard Monitor sudah berjalan di port {port}.")
+        print(f"[*] Membuka http://localhost:{port} di browser...\n")
+        try:
+            webbrowser.open(f"http://localhost:{port}")
+        except Exception:
+            pass
+        sys.exit(0)
 
     lan_ip = _lan_ip()
     print(f"[*] Dashboard lokal : http://localhost:{port}")

@@ -10,9 +10,22 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-# Muat file .env dari root proyek (satu tingkat di atas folder agent/)
-ROOT_DIR = Path(__file__).resolve().parent.parent
-load_dotenv(ROOT_DIR / ".env")
+# Direktori proyek (sumber) vs direktori runtime (file yang bisa ditulis).
+# Saat dibekukan PyInstaller (--onefile):
+#   - BUNDLE_DIR  = sys._MEIPASS  -> aset read-only yang dibundel (frontend/)
+#   - RUNTIME_DIR = folder .exe   -> netguard.db, netguard_ai.db,
+#                                    netguard_settings.json, log
+# Mode Python normal: keduanya = root proyek.
+PROJECT_DIR = Path(__file__).resolve().parent.parent
+FROZEN = getattr(sys, "frozen", False)
+BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", str(PROJECT_DIR)))
+RUNTIME_DIR = (
+    Path(sys.executable).resolve().parent if FROZEN else PROJECT_DIR
+)
+ROOT_DIR = RUNTIME_DIR
+FRONTEND_DIR = BUNDLE_DIR / "frontend"
+
+load_dotenv(PROJECT_DIR / ".env")
 
 
 def _get(key: str, default: str = "") -> str:
@@ -39,7 +52,10 @@ TELEGRAM_CHAT_ID = _get("TELEGRAM_CHAT_ID")
 # Backend / Database
 # ---------------------------------------------------------------------
 BACKEND_PORT = _get_int("BACKEND_PORT", 8080)
-DATABASE_URL = _get("DATABASE_URL", "sqlite:///./netguard.db")
+DATABASE_URL = _get(
+    "DATABASE_URL",
+    f"sqlite:///{RUNTIME_DIR.as_posix()}/netguard.db",
+)
 
 # ---------------------------------------------------------------------
 # Pemindaian Jaringan

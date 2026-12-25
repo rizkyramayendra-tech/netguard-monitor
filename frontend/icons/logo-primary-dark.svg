@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 260" role="img" aria-labelledby="ng-title ng-desc">
+  <title id="ng-title">NetGuard Monitor</title>
+  <desc id="ng-desc">Custom N monogram formed from a precise network path and four open monitoring corners, with a restrained corporate wordmark.</desc>
+  <g transform="translate(28 28)">
+    <!-- Open monitoring frame -->
+    <g fill="none" stroke="#F4F7FC" stroke-width="8" stroke-linecap="square">
+      <path d="M26 62 V26 H62"/>
+      <path d="M174 26 H210 V62"/>
+      <path d="M210 142 V178 H174"/>
+      <path d="M62 178 H26 V142"/>
+    </g>
+    <!-- N monogram: one continuous, deliberate geometric route -->
+    <path d="M70 145 V59 L166 145 V59"
+          fill="none" stroke="#4C8DFF" stroke-width="17"
+          stroke-linecap="square" stroke-linejoin="miter"/>
+    <!-- Small network endpoints -->
+    <circle cx="70" cy="59" r="8" fill="#42C6D7"/>
+    <circle cx="166" cy="145" r="8" fill="#42C6D7"/>
+    <circle cx="166" cy="59" r="6" fill="#4C8DFF"/>
+  </g>
+  <g font-family="Inter, Avenir Next, Segoe UI, Helvetica Neue, Arial, sans-serif">
+    <text x="292" y="142" font-size="91" font-weight="700" letter-spacing="-3.6">
+      <tspan fill="#F4F7FC">Net</tspan><tspan fill="#4C8DFF">Guard</tspan>
+    </text>
+    <text x="299" y="190" font-size="22" font-weight="650" letter-spacing="9.2" fill="#9AAAC0">MONITOR</text>
+    <path d="M493 182 H665" fill="none" stroke="#9AAAC0" stroke-width="1.8" opacity=".65"/>
+  </g>
+</svg>

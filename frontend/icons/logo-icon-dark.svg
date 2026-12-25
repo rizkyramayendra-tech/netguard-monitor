@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" role="img" aria-labelledby="ng-title ng-desc">
+  <title id="ng-title">NetGuard Monitor mark</title>
+  <desc id="ng-desc">Minimal N network monogram inside four open monitoring corners.</desc>
+  <g fill="none" stroke="#F4F7FC" stroke-width="12" stroke-linecap="square">
+    <path d="M30 68 V30 H68"/>
+    <path d="M172 30 H210 V68"/>
+    <path d="M210 172 V210 H172"/>
+    <path d="M68 210 H30 V172"/>
+  </g>
+  <path d="M76 166 V74 L164 166 V74" fill="none" stroke="#4C8DFF" stroke-width="21"
+        stroke-linecap="square" stroke-linejoin="miter"/>
+  <circle cx="76" cy="74" r="10" fill="#42C6D7"/>
+  <circle cx="164" cy="166" r="10" fill="#42C6D7"/>
+  <circle cx="164" cy="74" r="7" fill="#4C8DFF"/>
+</svg>
