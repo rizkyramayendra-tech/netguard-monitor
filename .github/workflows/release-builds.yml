@@ -1,0 +1,137 @@
+name: Release Builds (Windows .exe & Android .apk)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-exe:
+    name: Build NetGuardMonitor.exe (Windows)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: python -m pip install --upgrade pip && pip install -r requirements.txt pyinstaller
+
+      - name: Build NetGuardMonitor.exe (PyInstaller onefile)
+        run: |
+          python -m PyInstaller `
+            --name NetGuardMonitor `
+            --onefile `
+            --noconsole `
+            --uac-admin `
+            --icon "frontend\app-icon.ico" `
+            --add-data "frontend;frontend" `
+            --collect-submodules backend `
+            --collect-submodules agent `
+            --hidden-import fastapi `
+            --hidden-import uvicorn `
+            --hidden-import uvicorn.logging `
+            --hidden-import uvicorn.loops `
+            --hidden-import uvicorn.loops.auto `
+            --hidden-import uvicorn.protocols `
+            --hidden-import uvicorn.protocols.http `
+            --hidden-import uvicorn.protocols.http.auto `
+            --hidden-import uvicorn.protocols.websockets `
+            --hidden-import uvicorn.protocols.websockets.auto `
+            --hidden-import uvicorn.lifespan `
+            --hidden-import uvicorn.lifespan.on `
+            --hidden-import sqlalchemy `
+            --hidden-import scapy `
+            --hidden-import scapy.all `
+            --hidden-import requests `
+            --hidden-import dotenv `
+            --hidden-import pystray `
+            --hidden-import PIL `
+            --hidden-import mac_vendor_lookup `
+            --hidden-import runpy `
+            run.py
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NetGuardMonitor-windows
+          path: dist/NetGuardMonitor.exe
+          if-no-files-found: error
+
+  build-android-apk:
+    name: Build NetGuardMonitor.apk (Android)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build debug APK
+        working-directory: mobile_android
+        run: |
+          gradle wrapper --gradle-version 8.7
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Rename APK artifact
+        run: cp mobile_android/app/build/outputs/apk/debug/app-debug.apk NetGuardMonitor.apk
+
+      - name: Upload Android artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NetGuardMonitor-android
+          path: NetGuardMonitor.apk
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-windows-exe, build-android-apk]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Windows artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: NetGuardMonitor-windows
+          path: release-assets
+
+      - name: Download Android artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: NetGuardMonitor-android
+          path: release-assets
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v14.1-latest
+          name: NetGuard Monitor v14.1
+          body: |
+            Rilis otomatis dari commit ${{ github.sha }}.
+
+            **Isi rilis:**
+            - `NetGuardMonitor.exe` — aplikasi Windows standalone (satu file, tanpa instalasi)
+            - `NetGuardMonitor.apk` — aplikasi Android companion (WebView native)
+
+            Lihat README untuk petunjuk instalasi.
+          files: |
+            release-assets/NetGuardMonitor.exe
+            release-assets/NetGuardMonitor.apk
+          prerelease: false

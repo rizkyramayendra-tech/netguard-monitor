@@ -6,6 +6,25 @@
 
 ---
 
+## Unduh Aplikasi (Windows .exe & Android .apk)
+
+Rilis terbaru selalu tersedia di halaman **[GitHub Releases](https://github.com/rizkyramayendra-tech/netguard-monitor/releases/latest)** — dua berkas dilampirkan otomatis pada setiap *push* ke `main`:
+
+| Berkas | Untuk | Keterangan |
+|---|---|---|
+| `NetGuardMonitor.exe` | Windows 10/11 | Aplikasi standalone satu file — tanpa instalasi Python. Jalankan sebagai Administrator agar pemindaian ARP & isolasi perangkat optimal. Database & pengaturan tersimpan otomatis di samping `.exe`. |
+| `NetGuardMonitor.apk` | Android 7.0+ | Aplikasi companion native (WebView) — dasbor NetGuard Monitor tampil layaknya aplikasi, dengan layar setup koneksi Wi-Fi otomatis dan pemindaian ulang server. |
+
+**Cara pakai di HP Android:**
+1. Unduh `NetGuardMonitor.apk` dari [Releases](https://github.com/rizkyramayendra-tech/netguard-monitor/releases/latest), lalu izinkan *"Install from unknown sources"* saat diminta.
+2. Pastikan laptop menjalankan NetGuard Monitor (`python run.py` atau `netguard_tray.py`) dan HP berada di **Wi-Fi yang sama**.
+3. Buka aplikasi → ketuk **Scan Ulang Server Wi-Fi** (atau masukkan `http://<ip-laptop>:8080` manual) → dasbor langsung tampil.
+4. Di dashboard laptop, ikon **HP** di topbar menyalin tautan LAN untuk dibuka langsung dari browser HP.
+
+> **Firewall Windows:** saat dijalankan sebagai Administrator, NetGuard Monitor otomatis membuat rule inbound *"NetGuard Monitor"* (TCP 8080) sehingga HP satu Wi-Fi bisa langsung terhubung tanpa konfigurasi firewall manual.
+
+---
+
 ## Fitur Unggulan
 
 | Fitur | Keterangan |

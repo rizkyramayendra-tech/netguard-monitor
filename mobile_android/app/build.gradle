@@ -1,0 +1,28 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.netguard.monitor'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.netguard.monitor"
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName "14.0"
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            shrinkResources false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

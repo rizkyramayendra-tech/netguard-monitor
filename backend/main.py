@@ -81,6 +81,42 @@ _latency_history: Dict[str, deque] = {
 # Status internet sebelumnya (untuk deteksi transisi putus/pulih)
 _prev_internet_status: str = "unknown"
 
+# Penanda speedtest sedang berjalan (untuk sinkron UI multi-klien)
+_speedtest_running: bool = False
+
+# Cache alamat LAN (TTL 60 detik — syscall socket tidak tiap snapshot)
+_lan_cache: Dict = {"ts": 0.0, "ip": "127.0.0.1"}
+
+
+def _lan_ipv4() -> str:
+    """Tebak IPv4 LAN aktif mesin ini (untuk URL akses HP/perangkat lain)."""
+    now = time.time()
+    if now - _lan_cache["ts"] < 60:
+        return _lan_cache["ip"]
+    ip = "127.0.0.1"
+    try:
+        import socket
+
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect(("8.8.8.8", 80))
+            ip = sock.getsockname()[0]
+    except OSError:
+        pass
+    _lan_cache["ts"] = now
+    _lan_cache["ip"] = ip
+    return ip
+
+
+def _access_info() -> Dict:
+    """Info akses dashboard dari perangkat lain di LAN yang sama."""
+    port = config.BACKEND_PORT
+    ip = _lan_ipv4()
+    return {
+        "lan_ip": ip,
+        "port": port,
+        "lan_url": f"http://{ip}:{port}" if ip != "127.0.0.1" else f"http://localhost:{port}",
+    }
+
 # Smart Lag Guard: streak latensi tinggi gateway/ISP (bertahan >150ms)
 _lag_streak: int = 0
 _lag_alerted: bool = False
@@ -305,7 +341,8 @@ def _snapshot_state() -> Dict:
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "devices": devices,
         "diagnostics": diagnostics,
-        "speedtest": speedtest,
+        "speedtest": {**speedtest, "running": _speedtest_running},
+        "access": _access_info(),
         "latency_history": history,
         "intruder_mode": {"enabled": _settings.get("intruder_enabled", True)},
         "monitoring": {"enabled": bool(_settings.get("monitoring_enabled", True))},
@@ -1608,7 +1645,10 @@ def _tg_scan_text() -> str:
 
 def _tg_speedtest_text() -> str:
     """Jalankan speedtest dan format hasilnya."""
+    global _speedtest_running
     try:
+        _speedtest_running = True
+        _push_ws_event(_snapshot_state())
         result = diag.run_speedtest(timeout=120)
         _save_speedtest(result)
         with _state_lock:
@@ -1633,6 +1673,9 @@ def _tg_speedtest_text() -> str:
     except Exception as exc:
         logger.error("Speedtest via Telegram gagal: %s", exc)
         return f"Speedtest error: {exc}"
+    finally:
+        _speedtest_running = False
+        _push_ws_event(_snapshot_state())
 
 
 def _tg_unknown_text() -> str:
@@ -1992,12 +2035,19 @@ app.add_middleware(
 # ---------------------------------------------------------------------
 # REST API Endpoints
 # ---------------------------------------------------------------------
+@app.get("/api/state")
+async def api_state():
+    """Info akses cepat: URL LAN untuk HP/perangkat satu Wi-Fi."""
+    return {"ok": True, "version": "14.0", "access": _access_info()}
+
+
 @app.get("/api/status")
 async def api_status():
     """Status kesehatan jaringan terkini."""
     health = _health_score()
     with _state_lock:
         return {
+            "access": _access_info(),
             "diagnostics": _diagnostics_cache,
             "overall_status": _diagnostics_cache.get("overall_status", "unknown"),
             "root_cause": _diagnostics_cache.get("root_cause", "Tidak Diketahui"),
@@ -2066,14 +2116,21 @@ async def api_trigger_speedtest():
     loop = asyncio.get_event_loop()
 
     def _do_speedtest():
-        result = diag.run_speedtest(timeout=120)
-        _save_speedtest(result)
-        with _state_lock:
-            global _speedtest_cache
-            _speedtest_cache = dict(result)
-            _speedtest_cache["timestamp"] = datetime.now(timezone.utc).isoformat()
+        global _speedtest_running
+        _speedtest_running = True
         _push_ws_event(_snapshot_state())
-        return result
+        try:
+            result = diag.run_speedtest(timeout=120)
+            _save_speedtest(result)
+            with _state_lock:
+                global _speedtest_cache
+                _speedtest_cache = dict(result)
+                _speedtest_cache["timestamp"] = datetime.now(timezone.utc).isoformat()
+            _push_ws_event(_snapshot_state())
+            return result
+        finally:
+            _speedtest_running = False
+            _push_ws_event(_snapshot_state())
 
     try:
         result = await loop.run_in_executor(None, _do_speedtest)

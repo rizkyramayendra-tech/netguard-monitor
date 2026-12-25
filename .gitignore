@@ -41,6 +41,11 @@ _build_tmp/
 _brand_tmp/
 _icons_tmp/
 
+# Build Android (Gradle)
+mobile_android/app/build/
+mobile_android/.gradle/
+mobile_android/build/
+
 # File OS / Editor
 .DS_Store
 Thumbs.db

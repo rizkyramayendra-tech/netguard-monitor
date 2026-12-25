@@ -10,6 +10,7 @@ Setelah berjalan, buka dashboard di: http://localhost:8080
 """
 
 import os
+import subprocess
 import sys
 import webbrowser
 from pathlib import Path
@@ -83,6 +84,45 @@ def _lan_ip() -> str:
         return "127.0.0.1"
 
 
+def _ensure_lan_firewall_rule(port: int) -> None:
+    """Pastikan rule inbound Windows Firewall 'NetGuard Monitor' ada.
+
+    Hanya berjalan di Windows dengan hak Administrator; gagal apa pun
+    ditelan agar startup tidak pernah terganggu.
+    """
+    if not sys.platform.startswith("win"):
+        return
+    try:
+        import ctypes
+
+        if not ctypes.windll.shell32.IsUserAnAdmin():
+            return
+    except Exception:
+        return
+    rule = "NetGuard Monitor"
+    try:
+        check = subprocess.run(
+            ["netsh", "advfirewall", "firewall", "show", "rule", f"name={rule}"],
+            capture_output=True, text=True, timeout=10,
+        )
+        out = (check.stdout or "") + (check.stderr or "")
+        if rule.lower() in out.lower() and "no rules match" not in out.lower():
+            return  # rule sudah ada
+        subprocess.run(
+            [
+                "netsh", "advfirewall", "firewall", "add", "rule",
+                f"name={rule}", "dir=in", "action=allow",
+                "protocol=TCP", f"localport={port}", "profile=any",
+                "description=NetGuard Monitor dashboard LAN access",
+            ],
+            capture_output=True, timeout=10,
+        )
+        print(f"[*] Rule firewall Windows '{rule}' (TCP {port}) siap — "
+              "HP/perangkat lain di Wi-Fi yang sama dapat langsung membuka dashboard.")
+    except Exception:
+        pass
+
+
 def _port_in_use(port: int) -> bool:
     """True bila port sudah di-bind proses lain (instance ganda)."""
     import socket
@@ -128,6 +168,9 @@ def main() -> None:
     if lan_ip != "127.0.0.1":
         print(f"[*] Dashboard LAN   : http://{lan_ip}:{port}  <- buka dari HP/perangkat lain")
     print("[*] Tekan Ctrl+C untuk menghentikan.\n")
+
+    # Izinkan akses LAN via Windows Firewall (Windows + Administrator saja)
+    _ensure_lan_firewall_rule(port)
 
     # Buka browser otomatis (hanya jika diminta & bukan di server headless)
     if os.getenv("NETGUARD_NO_BROWSER") != "1":
