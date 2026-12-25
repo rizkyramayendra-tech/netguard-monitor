@@ -52,6 +52,8 @@ public class MainActivity extends Activity {
 
     private static final String PREFS = "netguard_prefs";
     private static final String KEY_SERVER = "server_url";
+    private static final String KEY_PROFILE_LOCAL = "profile_local_url";
+    private static final String KEY_PROFILE_REMOTE = "profile_remote_url";
     private static final int SERVER_PORT = 8080;
     private static final int SCAN_THREADS = 48;
     private static final int SCAN_TIMEOUT_MS = 350;
@@ -120,18 +122,25 @@ public class MainActivity extends Activity {
     private TextView buildChangeServerButton() {
         TextView fab = new TextView(this);
         fab.setText("Ganti Server");
-        fab.setTextColor(Color.parseColor("#e2e8f0"));
+        fab.setTextColor(Color.WHITE);
         fab.setTextSize(12);
-        fab.setPadding(dp(14), dp(8), dp(14), dp(8));
-        fab.setBackgroundColor(Color.parseColor("#1e293bcc"));
-        fab.setElevation(dp(4));
+        fab.setTypeface(null, android.graphics.Typeface.BOLD);
+        fab.setPadding(dp(16), dp(9), dp(16), dp(9));
+        // Pill gelap kontras tinggi: tidak pernah tenggelam di Light Mode
+        android.graphics.drawable.GradientDrawable gd =
+                new android.graphics.drawable.GradientDrawable();
+        gd.setColor(Color.parseColor("#0f172a"));
+        gd.setStroke(dp(1), Color.parseColor("#334155"));
+        gd.setCornerRadius(dp(22));
+        fab.setBackground(gd);
+        fab.setElevation(dp(6));
         fab.setOnClickListener(v -> showSetupPanel(true));
 
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM | Gravity.END);
-        lp.setMargins(dp(12), dp(12), dp(12), dp(56));
+        lp.setMargins(dp(16), dp(12), dp(16), dp(24));
         fab.setLayoutParams(lp);
         fab.setVisibility(View.GONE);
         return fab;
@@ -178,6 +187,17 @@ public class MainActivity extends Activity {
         inLp.setMargins(0, 0, 0, dp(12));
         urlInput.setLayoutParams(inLp);
         box.addView(urlInput);
+
+        // Chip profil tersimpan: Wi-Fi Lokal vs Jarak Jauh (HTTPS/VPN)
+        LinearLayout profileRow = new LinearLayout(this);
+        profileRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams prLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        prLp.setMargins(0, 0, 0, dp(12));
+        profileRow.setLayoutParams(prLp);
+        profileRow.addView(buildProfileChip("Wi-Fi Lokal", KEY_PROFILE_LOCAL));
+        profileRow.addView(buildProfileChip("Jarak Jauh (HTTPS/VPN)", KEY_PROFILE_REMOTE));
+        box.addView(profileRow);
 
         connectButton = makeButton("Hubungkan", "#2563eb", "#1d4ed8");
         connectButton.setOnClickListener(v -> {
@@ -231,6 +251,39 @@ public class MainActivity extends Activity {
         return b;
     }
 
+    private TextView buildProfileChip(String label, String prefKey) {
+        TextView chip = new TextView(this);
+        chip.setText(label);
+        chip.setTextColor(Color.parseColor("#94a3b8"));
+        chip.setTextSize(12);
+        chip.setGravity(Gravity.CENTER);
+        chip.setPadding(dp(12), dp(8), dp(12), dp(8));
+        chip.setBackgroundColor(Color.parseColor("#1e293b"));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lp.setMargins(dp(4), 0, dp(4), 0);
+        chip.setLayoutParams(lp);
+        chip.setOnClickListener(v -> {
+            String saved = getPrefs().getString(prefKey, "");
+            if (TextUtils.isEmpty(saved)) {
+                toast("Belum ada profil " + label.toLowerCase() + " tersimpan");
+                return;
+            }
+            urlInput.setText(saved);
+            toast("Profil dimuat: " + saved);
+        });
+        return chip;
+    }
+
+    // Simpan URL ke slot profil yang sesuai: HTTPS atau Tailscale (100.x)
+    // masuk ke "Jarak Jauh"; sisanya (LAN http) ke "Wi-Fi Lokal".
+    private void saveProfile(String url) {
+        boolean remote = url.startsWith("https://") || url.contains("://100.");
+        getPrefs().edit()
+                .putString(remote ? KEY_PROFILE_REMOTE : KEY_PROFILE_LOCAL, url)
+                .apply();
+    }
+
     private void showSetupPanel(boolean clearInput) {
         if (clearInput && urlInput != null && urlInput.length() == 0) {
             // Prefill tebakan awal: IP HP sendiri tidak berguna; biarkan kosong
@@ -251,15 +304,16 @@ public class MainActivity extends Activity {
     private String normalizeUrl(String raw) {
         String u = raw == null ? "" : raw.trim();
         if (u.isEmpty()) return "";
-        if (!u.startsWith("http://") && !u.startsWith("https://")) {
+        boolean secure = u.startsWith("https://");
+        if (!u.startsWith("http://") && !secure) {
             u = "http://" + u;
         }
-        // Pastikan ada port; default 8080
+        // Pastikan ada port; default 8080 — HTTPS (443) tidak disentuh
         try {
             Uri uri = Uri.parse(u);
             String host = uri.getHost();
             if (host == null || host.isEmpty()) return "";
-            if (uri.getPort() == -1) {
+            if (uri.getPort() == -1 && !secure) {
                 // Sisipkan port default sebelum path/query/fragment pertama
                 int idx = u.indexOf("://");
                 int end = u.length();
@@ -282,6 +336,7 @@ public class MainActivity extends Activity {
             return;
         }
         getPrefs().edit().putString(KEY_SERVER, norm).apply();
+        saveProfile(norm);
         loadDashboard(norm);
     }
 
@@ -407,6 +462,7 @@ public class MainActivity extends Activity {
             super.onPageFinished(view, url);
             if (url != null && (url.startsWith("http://") || url.startsWith("https://"))) {
                 getPrefs().edit().putString(KEY_SERVER, url).apply();
+                saveProfile(url);
             }
         }
     }

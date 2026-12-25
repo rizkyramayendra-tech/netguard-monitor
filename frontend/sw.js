@@ -1,6 +1,6 @@
 /* NetGuard Monitor - Service Worker (PWA offline shell)
  * Cache statis berversi; /api/* dan /ws selalu langsung ke jaringan. */
-const CACHE_NAME = 'netguard-v3';
+const CACHE_NAME = 'netguard-v4';
 const SHELL = [
   '/',
   '/manifest.json',

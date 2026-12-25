@@ -563,6 +563,45 @@
       .ng-sidebar.collapsed ~ .ng-shell .topbar-mark { display: flex; }
     }
 
+    /* Topbar 2 baris di HP (<768px): baris 1 = menu+logo+status,
+       baris 2 = tombol aksi yang ringkas & merata */
+    @media (max-width: 767px) {
+      .ng-topbar {
+        display: grid !important;
+        grid-template-columns: 1fr auto;
+        grid-template-areas: "left status" "actions actions";
+        row-gap: 8px; column-gap: 8px;
+        padding: 10px 12px;
+      }
+      .ng-topbar > div:first-child { grid-area: left; }
+      .topbar-status { grid-area: status; }
+      .topbar-actions {
+        grid-area: actions;
+        display: flex !important;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 6px;
+      }
+      .topbar-actions > * { flex: 0 0 auto; }
+      .topbar-actions button,
+      .topbar-actions a.topbar-act {
+        width: 30px !important; height: 30px !important;
+        border-radius: 8px;
+      }
+      .topbar-actions button svg { width: 14px !important; height: 14px !important; }
+      .topbar-actions .text-xs { font-size: 9px !important; padding: 4px 6px !important; }
+    }
+
+    /* Toolbar perangkat mobile: label toggle tetap satu baris & seimbang */
+    .dev-toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .dev-toolbar label { white-space: nowrap; }
+    @media (max-width: 639px) {
+      .dev-toolbar { gap: 8px 10px; }
+      .dev-toolbar label span:first-child { font-size: 10px !important; }
+      .dev-toolbar .intruder-track { transform: scale(.85); transform-origin: left center; }
+      .dev-toolbar a { font-size: 10px !important; padding: 5px 8px !important; }
+    }
+
     @media (max-width: 1023px) {
       .ng-sidebar {
         position: fixed; left: 0; top: 0; height: 100vh;
@@ -631,7 +670,7 @@
           <p class="text-[10px] text-slate-500 hidden sm:block">Dasbor Keamanan &amp; Diagnostik Jaringan</p>
         </div>
       </div>
-      <div class="flex items-center gap-2 shrink-0">
+      <div class="topbar-actions flex items-center gap-2 shrink-0 flex-wrap">
 
         <button onclick="printReport()" title="Cetak / Simpan Laporan Audit (PDF)"
           class="w-8 h-8 rounded-lg bg-slate-800 border border-slate-700 hover:bg-slate-700 flex items-center justify-center transition">
@@ -660,7 +699,7 @@
           <svg id="icon-sun" class="w-4 h-4 text-amber-400 hidden" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 3v2.25m6.364.386-1.591 1.591M21 12h-2.25m-.386 6.364-1.591-1.591M12 18.75V21m-4.773-4.227-1.591 1.591M5.25 12H3m4.227-4.773L5.636 5.636M15.75 12a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0Z"/></svg>
           <svg id="icon-moon" class="w-4 h-4 text-sky-300" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21.752 15.002A9.718 9.718 0 0 1 18 15.75c-5.385 0-9.75-4.365-9.75-9.75 0-1.33.266-2.597.748-3.752A9.753 9.753 0 0 0 3 11.25C3 16.635 7.365 21 12.75 21a9.753 9.753 0 0 0 9.002-5.998Z"/></svg>
         </button>
-        <button id="btn-lan-access" onclick="copyLanAccess()" title="Salin tautan akses untuk HP"
+        <button id="btn-lan-access" onclick="toggleRemotePop()" title="Akses HP & tunnel jarak jauh"
           class="hidden w-8 h-8 rounded-lg bg-sky-500/15 border border-sky-500/30 hover:bg-sky-500/25 items-center justify-center transition">
           <svg class="w-4 h-4 text-sky-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10.5 1.5H8.25A2.25 2.25 0 0 0 6 3.75v16.5a2.25 2.25 0 0 0 2.25 2.25h7.5A2.25 2.25 0 0 0 18 20.25V3.75a2.25 2.25 0 0 0-2.25-2.25H13.5m-3 0V3h3V1.5m-3 0h3m-3 18.75h3"/></svg>
         </button>
@@ -673,11 +712,48 @@
           <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182m0-4.991v4.99"/></svg>
           <span id="update-badge-text">Pembaruan</span>
         </a>
+      </div>
+      <div class="topbar-status flex items-center gap-2 shrink-0">
+        <span id="remote-badge" class="hidden text-[10px] px-2 py-1 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30 font-semibold" title="Koneksi sedang diakses melalui tunnel jarak jauh">Jarak Jauh</span>
         <span id="monitor-badge" class="text-xs px-2 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">Pemantauan Aktif</span>
         <span id="ws-status" class="text-xs px-2 py-1 rounded-full bg-slate-800 text-slate-400">Menghubungkan...</span>
         <span id="clock" class="text-xs text-slate-400 font-mono hidden sm:inline"></span>
       </div>
     </header>
+
+    <!-- Popover Akses HP & Remote Tunnel -->
+    <div id="remote-pop" class="hidden fixed z-[60] w-80 max-w-[calc(100vw-24px)] rounded-xl border border-slate-700 bg-slate-900 shadow-2xl p-4 text-xs">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="text-sm font-bold text-slate-100">Akses Perangkat</h3>
+        <button onclick="toggleRemotePop()" class="text-slate-400 hover:text-slate-200 text-lg leading-none">✕</button>
+      </div>
+
+      <p class="text-[10px] uppercase tracking-wide text-slate-500 mb-1">URL Wi-Fi Lokal</p>
+      <div class="flex items-center gap-2 mb-3">
+        <code id="remote-lan-url" class="flex-1 truncate rounded-lg bg-slate-800/70 border border-slate-700 px-2 py-1.5 font-mono text-[11px] text-sky-300">Memuat...</code>
+        <button onclick="copyRemoteUrl('lan')" class="shrink-0 px-2.5 py-1.5 rounded-lg bg-slate-700/60 border border-slate-600/50 text-slate-200 hover:bg-slate-700 transition">Salin</button>
+      </div>
+
+      <p class="text-[10px] uppercase tracking-wide text-slate-500 mb-1">URL Jarak Jauh (di luar Wi-Fi)</p>
+      <div id="remote-status-box" class="rounded-lg bg-slate-800/50 border border-slate-700/60 px-2.5 py-2 mb-2 text-[11px] text-slate-300 leading-relaxed">Status: memuat...</div>
+      <div id="remote-tunnel-url-row" class="hidden items-center gap-2 mb-2">
+        <code id="remote-tunnel-url" class="flex-1 truncate rounded-lg bg-emerald-500/10 border border-emerald-500/30 px-2 py-1.5 font-mono text-[11px] text-emerald-300"></code>
+        <button onclick="copyRemoteUrl('tunnel')" class="shrink-0 px-2.5 py-1.5 rounded-lg bg-slate-700/60 border border-slate-600/50 text-slate-200 hover:bg-slate-700 transition">Salin</button>
+      </div>
+
+      <div id="remote-pin-row" class="hidden mb-2">
+        <input id="remote-pin" type="password" inputmode="numeric" maxlength="6" placeholder="PIN Dashboard (wajib)"
+          class="w-full px-2.5 py-1.5 rounded-lg bg-slate-800/70 border border-slate-700 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-sky-500" />
+      </div>
+
+      <div class="flex flex-wrap gap-2">
+        <button id="btn-tunnel-start" onclick="remoteTunnel('cloudflare')" class="flex-1 min-w-[7rem] py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-semibold transition">Nyalakan Tunnel</button>
+        <button id="btn-tunnel-stop" onclick="remoteTunnel('stop')" class="hidden py-1.5 px-3 rounded-lg bg-red-500/15 border border-red-500/30 text-red-300 hover:bg-red-500/25 font-semibold transition">Hentikan</button>
+        <button id="btn-tunnel-ts" onclick="remoteTunnel('tailscale')" class="py-1.5 px-3 rounded-lg bg-slate-700/60 border border-slate-600/50 text-slate-200 hover:bg-slate-700 font-semibold transition">Tailscale</button>
+        <button id="btn-tunnel-install" onclick="installCloudflared()" class="hidden py-1.5 px-3 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 hover:bg-amber-500/25 font-semibold transition">Unduh Cloudflared</button>
+      </div>
+      <p class="mt-2 text-[10px] text-slate-500 leading-relaxed">Tunnel HTTPS otomatis mengirim link terbaru ke Telegram. Akses jarak jauh selalu dilindungi PIN Dashboard.</p>
+    </div>
 
     <main class="ng-content">
 <!-- Banner Kuota AI Habis (v14) -->
@@ -945,7 +1021,7 @@
           <h2 class="text-sm font-semibold text-slate-300 uppercase tracking-wide">
             Perangkat Terhubung <span id="device-count" class="text-emerald-400">(0)</span>
           </h2>
-          <div class="flex items-center gap-3">
+          <div class="dev-toolbar flex items-center gap-3">
             <!-- Mode Waspada Penyusup -->
             <label class="flex items-center gap-2 cursor-pointer select-none" title="Alert merah + suara saat perangkat asing terdeteksi">
               <span class="text-xs text-slate-400">Mode Waspada Penyusup</span>
@@ -1397,6 +1473,23 @@
   </div>
 
 <script>
+  // Lampirkan PIN dashboard ke semua request API (wajib saat diakses
+  // melalui tunnel jarak jauh — guard backend memeriksa X-NetGuard-Pin).
+  (function () {
+    const _origFetch = window.fetch.bind(window);
+    window.fetch = function (url, opts) {
+      try {
+        const pin = sessionStorage.getItem('ng_pin');
+        if (pin) {
+          opts = opts || {};
+          const h = new Headers(opts.headers || {});
+          if (!h.has('X-NetGuard-Pin')) h.set('X-NetGuard-Pin', pin);
+          opts.headers = h;
+        }
+      } catch (e) { /* abaikan */ }
+      return _origFetch(url, opts);
+    };
+  })();
   // ======================================================================
   // Toast notifikasi instan (Bahasa Indonesia, tanpa emoji)
   // ======================================================================
@@ -1414,7 +1507,10 @@
   // ======================================================================
   // State & WebSocket
   // ======================================================================
-  const WS_URL = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws';
+  // PIN dashboard ikut sebagai query param untuk WebSocket via tunnel
+  const _wsPin = (() => { try { return sessionStorage.getItem('ng_pin') || ''; } catch (e) { return ''; } })();
+  const WS_URL = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws'
+    + (_wsPin ? ('?pin=' + encodeURIComponent(_wsPin)) : '');
   let ws = null;
   let reconnectTimer = null;
   let devicesCache = [];
@@ -1450,8 +1546,13 @@
     return s;
   }
 
+  function wsUrl() {
+    const pin = (() => { try { return sessionStorage.getItem('ng_pin') || ''; } catch (e) { return ''; } })();
+    return (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws'
+      + (pin ? ('?pin=' + encodeURIComponent(pin)) : '');
+  }
   function connectWS() {
-    ws = new WebSocket(WS_URL);
+    ws = new WebSocket(wsUrl());
     ws.onopen = () => {
       document.getElementById('ws-status').textContent = '● Terhubung';
       document.getElementById('ws-status').className = 'text-xs px-2 py-1 rounded-full bg-emerald-500/15 text-emerald-400';
@@ -1485,6 +1586,7 @@
       const btn = document.getElementById('btn-lan-access');
       if (btn) { btn.classList.remove('hidden'); btn.classList.add('flex'); }
     }
+    syncRemoteBadge(state.remote);
     const diag = state.diagnostics || {};
     const targets = diag.targets || {};
 
@@ -2311,7 +2413,11 @@
       const d = await r.json();
       if (d.ok) {
         sessionStorage.setItem('ng_unlock', '1');
+        sessionStorage.setItem('ng_pin', pinEntry); // untuk header X-NetGuard-Pin via tunnel
         document.getElementById('pin-lock').classList.add('hidden');
+        // Sambungkan ulang WS agar parameter ?pin= ikut terkirim
+        try { if (ws) { ws.onclose = null; ws.close(); } } catch (e) {}
+        connectWS();
       } else {
         err.textContent = d.error || 'PIN salah.';
         pinEntry = ''; renderPinDots();
@@ -2319,7 +2425,17 @@
     } catch (e) { err.textContent = 'Koneksi ke server gagal.'; }
   }
   function checkPinLock() {
-    fetch('/api/settings').then(r => r.json()).then(s => {
+    fetch('/api/settings').then(r => {
+      // 401 dari guard tunnel = wajib PIN sebelum data apa pun ditampilkan
+      if (r.status === 401) {
+        pinEntry = ''; renderPinDots();
+        document.getElementById('pin-lock').classList.remove('hidden');
+        buildPinPad();
+        return null;
+      }
+      return r.json();
+    }).then(s => {
+      if (!s) return;
       syncPrivateMacToggle(s.private_mac_alerts);
       if (s.pin_enabled && sessionStorage.getItem('ng_unlock') !== '1') {
         pinEntry = ''; renderPinDots();
@@ -2505,6 +2621,11 @@
     }
   }
 
+  // Peredup online & perangkat dikenal/router TIDAK pernah diredupkan
+  function dimCls(d) {
+    return (!d.is_online && !d.is_known && d.device_type !== 'router') ? 'opacity-60' : '';
+  }
+
   function renderDevices(allDevices) {
     const devices = filteredDevices();
     document.getElementById('device-count').textContent = `(${devices.length}/${allDevices.length})`;
@@ -2514,7 +2635,7 @@
     if (!devices.length) {
       tbody.innerHTML = '<tr><td colspan="7" class="py-6 text-center text-slate-500">Tidak ada perangkat yang cocok.</td></tr>';
     } else {
-      tbody.innerHTML = devices.map(d => `<tr class="fade-in ${d.is_online ? '' : 'opacity-60'}">
+      tbody.innerHTML = devices.map(d => `<tr class="fade-in ${dimCls(d)}">
         <td class="py-2 pr-2">${onlineDot(d)}</td>
         <td class="py-2 pr-2 font-mono text-xs whitespace-nowrap">
           <span class="inline-flex items-center gap-1.5">
@@ -2535,7 +2656,7 @@
     if (!devices.length) {
       cards.innerHTML = '<p class="text-sm text-slate-500 py-6 text-center">Tidak ada perangkat yang cocok.</p>';
     } else {
-      cards.innerHTML = devices.map(d => `<div class="fade-in rounded-xl border ${d.is_online ? 'border-slate-700 bg-slate-800/50' : 'border-slate-800 bg-slate-900 opacity-60'} p-3">
+      cards.innerHTML = devices.map(d => `<div class="fade-in rounded-xl border ${d.is_online ? 'border-slate-700 bg-slate-800/50' : 'border-slate-800 bg-slate-900 ' + dimCls(d)} p-3">
         <div class="flex items-start gap-3">
           <button onclick="openTypePopover(event, ${d.id})" title="Ubah tipe perangkat" class="mt-0.5 shrink-0 cursor-pointer hover:scale-110 transition-transform">${deviceIcon(d.device_type)}</button>
           <div class="flex-1 min-w-0">
@@ -3683,6 +3804,145 @@
     }
   }
   _ensureLanUrl();
+
+  // ======================================================================
+  // Popover Akses HP & Remote Tunnel (Cloudflare / Tailscale)
+  // ======================================================================
+  let _remotePopOpen = false;
+  function toggleRemotePop() {
+    const pop = document.getElementById('remote-pop');
+    if (!pop) return;
+    _remotePopOpen = !_remotePopOpen;
+    pop.classList.toggle('hidden', !_remotePopOpen);
+    if (_remotePopOpen) {
+      // Posisikan di bawah tombol topbar
+      const btn = document.getElementById('btn-lan-access');
+      if (btn) {
+        const r = btn.getBoundingClientRect();
+        pop.style.top = (r.bottom + 8) + 'px';
+        pop.style.right = Math.max(8, window.innerWidth - r.right) + 'px';
+        pop.style.left = 'auto';
+      }
+      refreshRemotePop();
+    }
+  }
+  document.addEventListener('click', (e) => {
+    const pop = document.getElementById('remote-pop');
+    const btn = document.getElementById('btn-lan-access');
+    if (_remotePopOpen && pop && btn && !pop.contains(e.target) && !btn.contains(e.target)) {
+      toggleRemotePop();
+    }
+  });
+
+  function syncRemoteBadge(remote) {
+    const badge = document.getElementById('remote-badge');
+    if (!badge) return;
+    const viaTunnel = remote && remote.active;
+    const viaHttps = location.protocol === 'https:';
+    if (viaTunnel || viaHttps) {
+      badge.classList.remove('hidden');
+      badge.textContent = viaTunnel ? 'Jarak Jauh' : 'HTTPS';
+      badge.title = viaTunnel
+        ? `Akses jarak jauh aktif: ${remote.url || ''}`
+        : 'Dashboard diakses melalui HTTPS (tunnel/proxy)';
+    } else {
+      badge.classList.add('hidden');
+    }
+  }
+
+  async function refreshRemotePop() {
+    const lanEl = document.getElementById('remote-lan-url');
+    const url = await _ensureLanUrl();
+    if (lanEl) lanEl.textContent = url || 'Tidak tersedia';
+    try {
+      const res = await fetch('/api/system/remote-tunnel', { cache: 'no-store' });
+      const d = await res.json();
+      renderRemoteStatus(d);
+    } catch (e) {
+      const box = document.getElementById('remote-status-box');
+      if (box) box.textContent = 'Status tunnel tidak tersedia.';
+    }
+  }
+
+  function renderRemoteStatus(d) {
+    const box = document.getElementById('remote-status-box');
+    const urlRow = document.getElementById('remote-tunnel-url-row');
+    const urlEl = document.getElementById('remote-tunnel-url');
+    const startBtn = document.getElementById('btn-tunnel-start');
+    const stopBtn = document.getElementById('btn-tunnel-stop');
+    const tsBtn = document.getElementById('btn-tunnel-ts');
+    const installBtn = document.getElementById('btn-tunnel-install');
+    const pinRow = document.getElementById('remote-pin-row');
+    if (!box) return;
+
+    if (d.active && d.url) {
+      box.innerHTML = `<span class="text-emerald-400 font-semibold">AKTIF</span> — mode ${esc(d.mode || 'cloudflare')}<br/>Link terbaru juga terkirim ke Telegram.`;
+      if (urlEl) urlEl.textContent = d.url;
+      urlRow.classList.remove('hidden'); urlRow.classList.add('flex');
+      if (startBtn) startBtn.classList.add('hidden');
+      if (stopBtn) stopBtn.classList.remove('hidden');
+    } else {
+      let txt = 'Nonaktif. Aktifkan Cloudflare Tunnel untuk akses dari mana saja (HTTPS), atau gunakan Tailscale bila terinstal.';
+      if (d.tailscale_ip) txt += `<br/><span class="text-slate-400">Tailscale terdeteksi: <code class="text-sky-300">${esc(d.tailscale_ip)}</code></span>`;
+      box.innerHTML = txt;
+      if (urlRow) { urlRow.classList.add('hidden'); urlRow.classList.remove('flex'); }
+      if (startBtn) startBtn.classList.remove('hidden');
+      if (stopBtn) stopBtn.classList.add('hidden');
+    }
+    if (installBtn) installBtn.classList.toggle('hidden', !!d.cloudflared);
+    if (pinRow) pinRow.classList.toggle('hidden', !!d.pin_configured);
+    if (tsBtn) tsBtn.title = d.tailscale_ip ? `Tailscale: ${d.tailscale_ip}` : 'Tailscale tidak terdeteksi';
+  }
+
+  async function remoteTunnel(mode) {
+    const pin = (document.getElementById('remote-pin') || {}).value || '';
+    try {
+      const res = await fetch('/api/system/remote-tunnel', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode, pin }),
+      });
+      const d = await res.json();
+      if (d.ok) {
+        toast(d.message || 'Perintah akses jarak jauh diproses');
+        setTimeout(refreshRemotePop, 4000); // beri waktu cloudflared mencetak URL
+      } else {
+        toast(d.error || 'Gagal memproses tunnel', true);
+        refreshRemotePop();
+      }
+    } catch (e) { toast('Koneksi ke server gagal', true); }
+  }
+
+  async function installCloudflared() {
+    const pin = (document.getElementById('remote-pin') || {}).value || '';
+    try {
+      const res = await fetch('/api/system/remote-tunnel/install', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'install', pin }),
+      });
+      const d = await res.json();
+      toast(d.ok ? 'Cloudflared terinstal — silakan nyalakan Tunnel.' : (d.error || 'Instalasi gagal'), !d.ok);
+      refreshRemotePop();
+    } catch (e) { toast('Koneksi ke server gagal', true); }
+  }
+
+  async function copyRemoteUrl(which) {
+    let text = '';
+    if (which === 'lan') {
+      text = await _ensureLanUrl();
+    } else {
+      const el = document.getElementById('remote-tunnel-url');
+      text = el ? el.textContent.trim() : '';
+    }
+    if (!text) { toast('URL belum tersedia', true); return; }
+    try {
+      await navigator.clipboard.writeText(text);
+      toast(`Disalin: ${text}`);
+    } catch (e) {
+      toast(`Buka: ${text}`);
+    }
+  }
 
   // ======================================================================
   // Pemeriksa pembaruan GitHub (badge halus di topbar)

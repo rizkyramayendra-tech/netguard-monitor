@@ -13,12 +13,18 @@ atau melalui run.py di root proyek.
 """
 
 import asyncio
+import atexit
 import csv
 import hashlib
 import io
 import ipaddress
 import json
 import logging
+import re
+import shutil
+import socket
+import subprocess
+import sys
 import threading
 import time
 from collections import deque
@@ -28,7 +34,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -343,6 +349,7 @@ def _snapshot_state() -> Dict:
         "diagnostics": diagnostics,
         "speedtest": {**speedtest, "running": _speedtest_running},
         "access": _access_info(),
+        "remote": _remote_snapshot(),
         "latency_history": history,
         "intruder_mode": {"enabled": _settings.get("intruder_enabled", True)},
         "monitoring": {"enabled": bool(_settings.get("monitoring_enabled", True))},
@@ -1967,6 +1974,7 @@ async def lifespan(app: FastAPI):
         on_cleanup=_tg_cleanup_text,
         on_doctor=_tg_doctor_text,
         on_ai=_tg_ai_text,
+        on_remote=_tg_remote_text,
     )
     # Snapshot settings untuk AI Analyst (failover & provider detect)
     _notifier.ai_settings = _settings
@@ -2006,6 +2014,10 @@ async def lifespan(app: FastAPI):
 
     # --- Shutdown ---
     logger.info("NetGuard Monitor shutdown...")
+    try:
+        _stop_tunnel()
+    except Exception:
+        pass
     try:
         blocker_mod.blocker.release_all()
     except Exception:
@@ -2912,6 +2924,55 @@ def _tg_cleanup_text() -> str:
     )
 
 
+def _tg_remote_text(arg: str = "") -> str:
+    """Tangani /remote [start|stop|status] dari Telegram."""
+    arg = (arg or "").strip().lower()
+    if not _settings.get("dashboard_pin_hash"):
+        return ("Akses jarak jauh belum bisa diaktifkan. "
+                "Atur PIN Dashboard terlebih dahulu di dashboard "
+                "(ikon gembok di topbar), lalu coba lagi.")
+
+    if arg in ("stop", "stop", "off", "mati"):
+        _stop_tunnel()
+        return "Akses jarak jauh (tunnel) telah <b>dihentikan</b>."
+
+    if arg in ("tailscale", "ts"):
+        ip = _tailscale_ip()
+        if not ip:
+            return ("Tailscale tidak terdeteksi di laptop ini. "
+                    "Pastikan Tailscale terinstal & sudah login.")
+        return ("<b>Akses via Tailscale</b>\n\n"
+                f"• IP: <code>{ip}</code>\n"
+                f"• URL: <code>http://{ip}:{config.BACKEND_PORT}</code>\n\n"
+                "Aktifkan Tailscale di HP dengan akun yang sama, lalu buka URL di atas.")
+
+    if arg in ("", "status", "cek", "check"):
+        snap = _remote_snapshot()
+        if snap["active"] and snap["url"]:
+            return ("<b>Akses Jarak Jauh AKTIF</b>\n\n"
+                    f"• Mode: {snap['mode']}\n"
+                    f"• URL: <code>{snap['url']}</code>\n\n"
+                    "Gunakan /remote stop untuk mematikannya.")
+        ts = snap.get("tailscale_ip") or ""
+        msg = ("Akses jarak jauh saat ini <b>nonaktif</b>.\n\n"
+               "Perintah:\n"
+               "• /remote start — aktifkan Cloudflare Tunnel (URL HTTPS)\n"
+               "• /remote tailscale — tampilkan IP Tailscale\n"
+               "• /remote stop — hentikan tunnel\n"
+               "• /remote — status")
+        if ts:
+            msg += f"\n\nTailscale terdeteksi: <code>{ts}</code>"
+        return msg
+
+    # start (default untuk arg lain)
+    result = _start_tunnel()
+    if result.get("ok"):
+        return ("Cloudflare Tunnel sedang dimulai. "
+                "URL HTTPS akan muncul di sini & dashboard "
+                "begitu cloudflared siap (±5-10 detik).")
+    return f"Gagal memulai tunnel: {result.get('error', 'tidak diketahui')}"
+
+
 # ---------------------------------------------------------------------
 # AI System Doctor & AI Commander (v13)
 # ---------------------------------------------------------------------
@@ -3182,6 +3243,299 @@ async def api_system_cleanup():
     loop = asyncio.get_event_loop()
     stats = await loop.run_in_executor(None, auto_cleanup_db)
     return {"ok": True, **stats}
+
+
+# ---------------------------------------------------------------------
+# Remote Tunnel Manager (Cloudflare Quick Tunnel / Tailscale)
+# Akses dashboard dari luar Wi-Fi lokal dengan tetap aman (PIN wajib).
+# ---------------------------------------------------------------------
+_tunnel_proc: Optional[subprocess.Popen] = None
+_tunnel_url: str = ""
+_tunnel_mode: str = ""  # "cloudflare" | "tailscale"
+_tunnel_lock = threading.Lock()
+_tunnel_log: "deque" = deque(maxlen=60)
+
+_CF_URL_RE = re.compile(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com")
+
+
+def _cloudflared_path() -> Optional[str]:
+    """Cari binary cloudflared: PATH dulu, lalu tools/ di samping runtime."""
+    exe = "cloudflared.exe" if sys.platform.startswith("win") else "cloudflared"
+    found = shutil.which(exe)
+    if found:
+        return found
+    local = config.RUNTIME_DIR / "tools" / exe
+    if local.exists():
+        return str(local)
+    return None
+
+
+def _tailscale_ip() -> str:
+    """Deteksi IP Tailscale (100.64.0.0/10) via CLI atau interface."""
+    try:
+        out = subprocess.run(
+            ["tailscale", "ip", "-4"],
+            capture_output=True, text=True, timeout=5,
+        )
+        for line in (out.stdout or "").splitlines():
+            ip = line.strip()
+            if ip:
+                return ip
+    except Exception:
+        pass
+    try:
+        net = ipaddress.ip_network("100.64.0.0/10")
+        for info in socket.getaddrinfo(
+            socket.gethostname(), None, socket.AF_INET,
+        ):
+            ip = info[4][0]
+            if ipaddress.ip_address(ip) in net:
+                return ip
+    except Exception:
+        pass
+    return ""
+
+
+def _tunnel_reader() -> None:
+    """Baca stdout cloudflared, tangkap URL trycloudflare.com."""
+    global _tunnel_url
+    proc = _tunnel_proc
+    if proc is None or proc.stdout is None:
+        return
+    try:
+        for line in proc.stdout:
+            line = line.strip()
+            if line:
+                _tunnel_log.append(line)
+            m = _CF_URL_RE.search(line)
+            if m and not _tunnel_url:
+                _tunnel_url = m.group(0)
+                _tunnel_mode = "cloudflare"
+                logger.info("Cloudflare Tunnel aktif: %s", _tunnel_url)
+                try:
+                    if _notifier and _notifier.enabled:
+                        _notifier.send_text(
+                            "<b>Akses Jarak Jauh Aktif</b>\n\n"
+                            f"Buka dashboard dari mana saja:\n<code>{_tunnel_url}</n>\n\n"
+                            "Link ini berlaku selama NetGuard Monitor menyala. "
+                            "Dashboard tetap dilindungi PIN."
+                        )
+                except Exception as exc:
+                    logger.debug("Notif Telegram tunnel gagal: %s", exc)
+                _push_ws_event(_snapshot_state())
+    except Exception:
+        pass
+
+
+def _remote_snapshot() -> Dict:
+    running = bool(_tunnel_proc and _tunnel_proc.poll() is None)
+    return {
+        "active": running,
+        "mode": _tunnel_mode if running else "",
+        "url": _tunnel_url if running else "",
+        "cloudflared": _cloudflared_path(),
+        "tailscale_ip": _tailscale_ip(),
+        "tailscale_url": (
+            f"http://{_tailscale_ip()}:{config.BACKEND_PORT}"
+            if _tailscale_ip() else ""
+        ),
+        "pin_configured": bool(_settings.get("dashboard_pin_hash")),
+        "log_tail": list(_tunnel_log)[-5:],
+    }
+
+
+def _stop_tunnel() -> None:
+    global _tunnel_proc, _tunnel_url, _tunnel_mode
+    with _tunnel_lock:
+        proc = _tunnel_proc
+        _tunnel_proc = None
+        _tunnel_url = ""
+        _tunnel_mode = ""
+    if proc and proc.poll() is None:
+        try:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        except Exception:
+            pass
+    _push_ws_event(_snapshot_state())
+
+
+# Pastikan tunnel ikut mati walau proses berakhir tidak lewat lifespan
+atexit.register(_stop_tunnel)
+
+
+def _start_tunnel() -> Dict:
+    """Jalankan cloudflared quick tunnel (thread-safe)."""
+    global _tunnel_proc, _tunnel_url, _tunnel_mode
+    with _tunnel_lock:
+        if _tunnel_proc and _tunnel_proc.poll() is None:
+            return {"ok": True, "already": True, "url": _tunnel_url}
+        exe = _cloudflared_path()
+        if not exe:
+            return {
+                "ok": False,
+                "error": "cloudflared belum terinstal. Gunakan tombol "
+                         "'Unduh & Pasang Cloudflared' terlebih dahulu.",
+            }
+        _tunnel_url = ""
+        _tunnel_mode = ""
+        _tunnel_log.clear()
+        try:
+            _tunnel_proc = subprocess.Popen(
+                [
+                    exe, "tunnel", "--url",
+                    f"http://127.0.0.1:{config.BACKEND_PORT}",
+                    "--no-autoupdate",
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL,
+                text=True,
+                bufsize=1,
+            )
+            _tunnel_mode = "cloudflare"
+        except Exception as exc:
+            _tunnel_proc = None
+            return {"ok": False, "error": f"Gagal menjalankan cloudflared: {exc}"}
+    threading.Thread(target=_tunnel_reader, daemon=True).start()
+    return {"ok": True, "starting": True}
+
+
+class RemoteTunnelAction(BaseModel):
+    mode: str = "cloudflare"   # "cloudflare" | "tailscale" | "stop"
+    pin: str = ""
+
+
+def _verify_remote_pin(pin: str) -> Optional[Dict]:
+    """Wajib: PIN dashboard terkonfigurasi & cocok untuk akses jarak jauh."""
+    expected = _settings.get("dashboard_pin_hash") or ""
+    if not expected:
+        return {"ok": False, "error": "Atur PIN Dashboard terlebih dahulu "
+                "(ikon gembok di topbar) sebelum mengaktifkan akses jarak jauh.",
+                "pin_required": True}
+    if _hash_pin(pin or "") != expected:
+        return {"ok": False, "error": "PIN salah.", "pin_required": True}
+    return None
+
+
+@app.get("/api/system/remote-tunnel")
+async def api_remote_tunnel_status():
+    """Status tunnel jarak jauh + info Tailscale & cloudflared."""
+    return {"ok": True, **_remote_snapshot()}
+
+
+@app.post("/api/system/remote-tunnel")
+async def api_remote_tunnel_action(payload: RemoteTunnelAction):
+    """Mulai/ hentikan akses jarak jauh (wajib PIN dashboard)."""
+    mode = (payload.mode or "").strip().lower()
+    loop = asyncio.get_event_loop()
+
+    if mode == "stop":
+        err = _verify_remote_pin(payload.pin)
+        if err:
+            return JSONResponse(status_code=403, content=err)
+        _stop_tunnel()
+        return {"ok": True, "active": False, "message": "Akses jarak jauh dihentikan."}
+
+    if mode == "tailscale":
+        ip = _tailscale_ip()
+        if not ip:
+            return {"ok": False, "error": "Tailscale tidak terdeteksi. "
+                    "Pastikan Tailscale terinstal & login di laptop ini."}
+        return {"ok": True, "mode": "tailscale",
+                "url": f"http://{ip}:{config.BACKEND_PORT}",
+                "message": "Buka URL Tailscale ini dari HP (Tailscale juga harus aktif di HP)."}
+
+    # mode cloudflare (default)
+    err = _verify_remote_pin(payload.pin)
+    if err:
+        return JSONResponse(status_code=403, content=err)
+    result = await loop.run_in_executor(None, _start_tunnel)
+    if result.get("ok"):
+        _push_ws_event(_snapshot_state())
+        return {**result,
+                "message": "Cloudflare Tunnel sedang dimulai — URL HTTPS akan "
+                           "tampil otomatis & terkirim ke Telegram."}
+    return result
+
+
+@app.post("/api/system/remote-tunnel/install")
+async def api_remote_tunnel_install(payload: RemoteTunnelAction):
+    """Unduh binary cloudflared resmi ke tools/ (1-klik, butuh PIN)."""
+    err = _verify_remote_pin(payload.pin)
+    if err:
+        return JSONResponse(status_code=403, content=err)
+
+    is_win = sys.platform.startswith("win")
+    asset = ("cloudflared-windows-amd64.exe" if is_win
+             else "cloudflared-linux-amd64")
+    url = ("https://github.com/cloudflare/cloudflared/releases/latest/download/"
+           + asset)
+    target_dir = config.RUNTIME_DIR / "tools"
+    target = target_dir / ("cloudflared.exe" if is_win else "cloudflared")
+
+    loop = asyncio.get_event_loop()
+
+    def _download():
+        import requests as _rq
+
+        target_dir.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_suffix(target.suffix + ".tmp")
+        try:
+            with _rq.get(url, stream=True, timeout=30) as r:
+                r.raise_for_status()
+                with open(tmp, "wb") as f:
+                    for chunk in r.iter_content(chunk_size=1024 * 256):
+                        if chunk:
+                            f.write(chunk)
+            tmp.replace(target)
+            if not is_win:
+                target.chmod(0o755)
+            return {"ok": True, "path": str(target)}
+        except Exception as exc:
+            try:
+                tmp.unlink(missing_ok=True)
+            except Exception:
+                pass
+            return {"ok": False, "error": f"Unduhan gagal: {exc}"}
+
+    result = await loop.run_in_executor(None, _download)
+    return result
+
+
+# Guard PIN untuk trafik tunnel eksternal (header CF/X-Forwarded)
+@app.middleware("http")
+async def remote_tunnel_pin_guard(request: Request, call_next):
+    """Wajibkan PIN dashboard untuk request /api/* yang datang via tunnel.
+
+    Cloudflare Quick Tunnel & reverse proxy selalu menyisipkan header
+    Cf-Connecting-IP / X-Forwarded-For. Request tersebut harus membawa
+    PIN yang benar lewat header X-NetGuard-Pin.
+    """
+    path = request.url.path
+    # Endpoint verifikasi PIN harus tetap terbuka — justru dipakai untuk
+    # membuka lock screen sebelum header PIN tersedia.
+    if path == "/api/settings/pin/verify":
+        return await call_next(request)
+    if path.startswith("/api/"):
+        h = request.headers
+        tunneled = ("cf-connecting-ip" in h) or ("x-forwarded-for" in h)
+        if tunneled:
+            expected = _settings.get("dashboard_pin_hash") or ""
+            pin = h.get("x-netguard-pin", "")
+            if not expected or _hash_pin(pin) != expected:
+                return JSONResponse(
+                    status_code=401,
+                    content={
+                        "ok": False,
+                        "error": "PIN Dashboard diperlukan untuk akses jarak jauh.",
+                        "pin_required": True,
+                    },
+                )
+    return await call_next(request)
 
 
 # ---------------------------------------------------------------------
@@ -3502,6 +3856,15 @@ async def api_test_alert(payload: TestAlert):
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
     """Endpoint WebSocket untuk streaming data real-time."""
+    # Guard PIN untuk koneksi WS via tunnel eksternal
+    h = websocket.headers
+    tunneled = ("cf-connecting-ip" in h) or ("x-forwarded-for" in h)
+    if tunneled:
+        expected = _settings.get("dashboard_pin_hash") or ""
+        pin = websocket.query_params.get("pin", "")
+        if not expected or _hash_pin(pin) != expected:
+            await websocket.close(code=4401)
+            return
     await manager.connect(websocket)
     try:
         # Kirim snapshot awal segera setelah connect

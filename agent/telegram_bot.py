@@ -69,6 +69,7 @@ class TelegramBot:
         on_cleanup: Optional[Callable[[], str]] = None,
         on_doctor: Optional[Callable[[], str]] = None,
         on_ai: Optional[Callable[[str], str]] = None,
+        on_remote: Optional[Callable[[str], str]] = None,
     ):
         self.token = (token if token is not None else config.TELEGRAM_BOT_TOKEN).strip()
         self.chat_id = (chat_id if chat_id is not None else config.TELEGRAM_CHAT_ID).strip()
@@ -95,6 +96,7 @@ class TelegramBot:
         self.on_cleanup = on_cleanup or (lambda: "Cleanup tidak tersedia.")
         self.on_doctor = on_doctor or (lambda: "AI System Doctor tidak tersedia.")
         self.on_ai = on_ai or (lambda arg: "AI Commander tidak tersedia.")
+        self.on_remote = on_remote or (lambda arg="": "Akses jarak jauh tidak tersedia.")
 
         self._running = False
         self._thread: Optional[threading.Thread] = None
@@ -393,6 +395,7 @@ class TelegramBot:
                 "• /ping <ip> - Ping IP tertentu\n"
                 "• /scan - Picu pemindaian ulang jaringan\n"
                 "• /speedtest - Uji kecepatan internet\n"
+                "• /remote [start|stop|status] - Akses jarak jauh (Cloudflare Tunnel / Tailscale)\n"
                 "• /cleanup - Bersihkan database & cache\n"
                 "• /monitor [on|off] - Pause/lanjutkan pemindaian\n"
                 "• /doctor - AI System Doctor (audit subsistem & saran upgrade)\n"
@@ -498,6 +501,13 @@ class TelegramBot:
             # Jalankan di thread terpisah agar polling tidak terblokir
             threading.Thread(
                 target=lambda: self._reply(chat_id, self.on_speedtest()),
+                daemon=True,
+            ).start()
+        elif command == "/remote":
+            arg = " ".join(args).strip().lower() or "status"
+            self._reply(chat_id, " Memproses akses jarak jauh, harap tunggu...")
+            threading.Thread(
+                target=lambda a=arg: self._reply(chat_id, self.on_remote(a)),
                 daemon=True,
             ).start()
         elif command == "/doctor":

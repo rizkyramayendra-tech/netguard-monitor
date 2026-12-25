@@ -45,6 +45,7 @@ class Notifier:
         on_cleanup: Optional[Callable[[], str]] = None,
         on_doctor: Optional[Callable[[], str]] = None,
         on_ai: Optional[Callable[[str], str]] = None,
+        on_remote: Optional[Callable[[str], str]] = None,
     ):
         self._on_status = on_status
         self._on_devices = on_devices
@@ -67,6 +68,7 @@ class Notifier:
         self._on_cleanup = on_cleanup
         self._on_doctor = on_doctor
         self._on_ai = on_ai
+        self._on_remote = on_remote
 
         self._bot: Optional[tg.TelegramBot] = None
         self._lock = threading.Lock()
@@ -151,6 +153,7 @@ class Notifier:
                     on_cleanup=self._on_cleanup,
                     on_doctor=self._on_doctor,
                     on_ai=self._on_ai,
+                    on_remote=self._on_remote,
                 )
                 try:
                     self._bot.start()
