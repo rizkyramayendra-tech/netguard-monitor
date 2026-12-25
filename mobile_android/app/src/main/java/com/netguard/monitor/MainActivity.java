@@ -14,7 +14,6 @@ import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.inputmethod.EditorInfo;
 import android.webkit.DownloadListener;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceError;
@@ -35,7 +34,6 @@ import java.net.InetAddress;
 import java.net.NetworkInterface;
 import java.net.Socket;
 import java.util.Enumeration;
-import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -119,7 +117,7 @@ public class MainActivity extends Activity {
         return getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
-    private View buildChangeServerButton() {
+    private TextView buildChangeServerButton() {
         TextView fab = new TextView(this);
         fab.setText("Ganti Server");
         fab.setTextColor(Color.parseColor("#e2e8f0"));
@@ -262,7 +260,8 @@ public class MainActivity extends Activity {
             String host = uri.getHost();
             if (host == null || host.isEmpty()) return "";
             if (uri.getPort() == -1) {
-                u = u + ":" + SERVER_PORT;
+                // Sisipkan port default dengan benar (termasuk bila ada path)
+                u = uri.buildUpon().port(SERVER_PORT).build().toString();
             }
         } catch (Exception e) {
             return "";
@@ -338,7 +337,8 @@ public class MainActivity extends Activity {
         setStatus("Memindai jaringan " + prefix + "0/24 di port " + SERVER_PORT + " ...");
 
         final AtomicBoolean found = new AtomicBoolean(false);
-        final StringBuilder foundIp = new StringBuilder();
+        final java.util.concurrent.atomic.AtomicReference<String> foundIp =
+                new java.util.concurrent.atomic.AtomicReference<>();
 
         for (int i = 1; i <= 254 && !found.get(); i++) {
             final String host = prefix + i;
@@ -348,7 +348,7 @@ public class MainActivity extends Activity {
                 try (Socket sock = new Socket()) {
                     sock.connect(new java.net.InetSocketAddress(host, SERVER_PORT), SCAN_TIMEOUT_MS);
                     if (found.compareAndSet(false, true)) {
-                        foundIp.append(host);
+                        foundIp.set(host);
                     }
                 } catch (Exception ignored) {
                 }
@@ -365,8 +365,9 @@ public class MainActivity extends Activity {
                 scanButton.setEnabled(true);
                 connectButton.setEnabled(true);
                 scanning.set(false);
-                if (found.get() && foundIp.length() > 0) {
-                    String url = "http://" + foundIp + ":" + SERVER_PORT;
+                String hit = foundIp.get();
+                if (hit != null) {
+                    String url = "http://" + hit + ":" + SERVER_PORT;
                     urlInput.setText(url);
                     setStatus("Server ditemukan: " + url);
                     saveAndLoad(url);
