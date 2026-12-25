@@ -260,8 +260,14 @@ public class MainActivity extends Activity {
             String host = uri.getHost();
             if (host == null || host.isEmpty()) return "";
             if (uri.getPort() == -1) {
-                // Sisipkan port default dengan benar (termasuk bila ada path)
-                u = uri.buildUpon().port(SERVER_PORT).build().toString();
+                // Sisipkan port default sebelum path/query/fragment pertama
+                int idx = u.indexOf("://");
+                int end = u.length();
+                for (int i = idx + 3; i < u.length(); i++) {
+                    char c = u.charAt(i);
+                    if (c == '/' || c == '?' || c == '#') { end = i; break; }
+                }
+                u = u.substring(0, end) + ":" + SERVER_PORT + u.substring(end);
             }
         } catch (Exception e) {
             return "";
