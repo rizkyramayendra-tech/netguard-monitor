@@ -11,7 +11,7 @@ set "PY_EXE=C:\Users\laptop\AppData\Local\Programs\Python\Python312\python.exe"
 if not exist "%PY_EXE%" set "PY_EXE=python"
 
 echo ============================================
-echo   NetGuard Monitor v14.0
+echo   NetGuard Monitor v15.0
 echo   Dashboard: http://localhost:8080
 echo ============================================
 echo.

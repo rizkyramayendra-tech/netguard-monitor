@@ -2,7 +2,7 @@
 
 **NetGuard Monitor** adalah dasbor *Network Security Command Center* all-in-one untuk memantau, mendiagnosis, dan mengamankan jaringan lokal Anda — lengkap dengan deteksi intrusi, pemetaan topologi live, bot Telegram dua arah, dan laporan audit yang siap cetak.
 
-> **v14.0** — Platform multi-router otonom: auto-deteksi gateway & port manajemen, profil router multi-lokasi (gateway IP + MAC), dua mode login (MikroTik RouterOS API/SSH & Universal Multi-Router per-brand), blokir **Router-Only terverifikasi** dengan guard anti-lockout, Local Expert Engine <5ms tanpa AI, rotasi model gratis OpenRouter + alert kuota, auto-cleanup 30 hari + Private MAC >7 hari, watchdog self-healing, dan tema Terang default yang mengikuti OS.
+> **v15.0** — Platform multi-router otonom: auto-deteksi gateway & port manajemen, profil router multi-lokasi (gateway IP + MAC), dua mode login (MikroTik RouterOS API/SSH & Universal Multi-Router per-brand), blokir **Router-Only terverifikasi** dengan guard anti-lockout, Local Expert Engine <5ms tanpa AI, rotasi model gratis OpenRouter + alert kuota, auto-cleanup 30 hari + Private MAC >7 hari, watchdog self-healing, dan tema Terang default yang mengikuti OS.
 
 ---
 

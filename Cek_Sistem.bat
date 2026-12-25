@@ -1,6 +1,6 @@
 @echo off
 REM ============================================================
-REM  NetGuard Monitor v14.0 - Cek Sistem & Perbaikan Mandiri
+REM  NetGuard Monitor v15.0 - Cek Sistem & Perbaikan Mandiri
 REM  Diagnostik satu-klik: Python, dependensi, Npcap, port 8080.
 REM ============================================================
 title NetGuard Monitor - Cek Sistem
@@ -9,7 +9,7 @@ color 0B
 
 echo.
 echo   ================================================
-echo    NetGuard Monitor v14.0 - Diagnostik Sistem
+echo    NetGuard Monitor v15.0 - Diagnostik Sistem
 echo   ================================================
 echo.
 

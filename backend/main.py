@@ -2038,7 +2038,7 @@ app.add_middleware(
 @app.get("/api/state")
 async def api_state():
     """Info akses cepat: URL LAN untuk HP/perangkat satu Wi-Fi."""
-    return {"ok": True, "version": "14.0", "access": _access_info()}
+    return {"ok": True, "version": "15.0", "access": _access_info()}
 
 
 @app.get("/api/status")
@@ -3188,7 +3188,7 @@ async def api_system_cleanup():
 # Pemeriksa pembaruan GitHub (rilis terbaru repo)
 # ---------------------------------------------------------------------
 GITHUB_REPO = "rizkyramayendra-tech/netguard-monitor"
-CURRENT_VERSION = "14.0"
+CURRENT_VERSION = "15.0"
 _update_check_cache: Dict = {"ts": 0.0, "data": None}
 _UPDATE_CHECK_TTL = 6 * 3600  # cache 6 jam agar tidak spam GitHub API
 
@@ -3342,7 +3342,7 @@ async def api_backup_devices():
             rows = session.query(Device).order_by(Device.ip).all()
             return {
                 "app": "netguard-monitor",
-                "version": "14.0",
+                "version": "15.0",
                 "exported_at": datetime.now(timezone.utc).isoformat(),
                 "devices": [
                     {

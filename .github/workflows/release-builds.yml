@@ -79,8 +79,10 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Accept Android SDK licenses
+        run: |
+          SDKMGR=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -n 1)
+          if [ -n "$SDKMGR" ]; then yes | "$SDKMGR" --licenses >/dev/null 2>&1 || true; fi
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -121,8 +123,8 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v14.1-latest
-          name: NetGuard Monitor v14.1
+          tag_name: v15.0.0
+          name: NetGuard Monitor v15.0 (Windows .exe & Android .apk)
           body: |
             Rilis otomatis dari commit ${{ github.sha }}.
 
